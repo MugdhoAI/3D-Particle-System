@@ -311,3 +311,26 @@ test('gesture classification reads fist, open, and gun poses', () => {
     hookObj.onResults(gunResults(0.5));
     assert.equal(hookObj.gesture, 'GUN');
 });
+
+function closeGunResults() {
+    // Same gun pose as gunResults, but the landmarks span a large box:
+    // a big bounding box reads as a hand close to the camera.
+    const landmarks = [];
+    for (let i = 0; i < 21; i++) landmarks.push({ x: 0.55, y: 0.5, z: 0 });
+    landmarks[0] = { x: 0.5, y: 0.5, z: 0 }; // wrist
+    landmarks[4] = { x: 0.5, y: 0.95, z: 0 }; // thumb tip, well clear of the index knuckle
+    landmarks[5] = { x: 0.6, y: 0.5, z: 0 }; // index knuckle
+    landmarks[8] = { x: 0.9, y: 0.5, z: 0 }; // index tip, extended
+    for (const mcp of [9, 13, 17]) landmarks[mcp] = { x: 0.6, y: 0.5, z: 0 };
+    for (const tip of [12, 16, 20]) landmarks[tip] = { x: 0.55, y: 0.5, z: 0 }; // folded tips
+    return { multiHandLandmarks: [landmarks] };
+}
+
+test('gun depth control maps hand size to the depth range', () => {
+    hookObj.onResults(gunResults(0.5)); // flat hand: zero bounding box area reads as far away
+    assert.equal(hookObj.gesture, 'GUN');
+    assert.equal(hookObj.targetZ, 20);
+    hookObj.onResults(closeGunResults()); // large bounding box reads as close to the camera
+    assert.equal(hookObj.gesture, 'GUN');
+    assert.equal(hookObj.targetZ, -50);
+});
