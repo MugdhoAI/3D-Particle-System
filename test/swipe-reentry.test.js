@@ -57,7 +57,11 @@ class StubCamera { start() {} }
 function loadPage(devicePixelRatio) {
     const sandbox = {
         console,
-        window: { innerWidth: 800, innerHeight: 600, devicePixelRatio, addEventListener() {} },
+        window: {
+            innerWidth: 800, innerHeight: 600, devicePixelRatio,
+            __listeners: {},
+            addEventListener(type, fn) { (this.__listeners[type] = this.__listeners[type] || []).push(fn); },
+        },
         document: {
             getElementById: () => ({ innerText: '', style: {} }),
             createElement: () => ({
@@ -90,7 +94,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -272,4 +276,19 @@ test('the geometry carries no unused size attribute', () => {
     const page = loadPage(1);
     assert.ok(!page.attributeNames.includes('size'),
         `expected no size attribute, got ${page.attributeNames.join(', ')}`);
+});
+
+test('dragging with the mouse rotates the view', () => {
+    const page = loadPage(1);
+    page.velocity = 0;
+    page.dispatch('pointermove', { clientX: 150 }); // no drag in progress: ignored
+    assert.equal(page.velocity, 0);
+    page.dispatch('pointerdown', { clientX: 100 });
+    page.dispatch('pointermove', { clientX: 150 }); // 50px to the right
+    assert.ok(Math.abs(page.velocity - (-50 * 0.002)) < 1e-9,
+        `expected velocity -0.1 from a 50px drag, got ${page.velocity}`);
+    page.dispatch('pointerup', {});
+    page.velocity = 0;
+    page.dispatch('pointermove', { clientX: 200 }); // after release: ignored
+    assert.equal(page.velocity, 0);
 });

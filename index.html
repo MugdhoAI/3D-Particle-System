@@ -187,7 +187,21 @@
         
         // Depth Control Variables
         let baseScale = 1;
-        let targetZ = 0; 
+        let targetZ = 0;
+
+        // --- MOUSE DRAG ROTATION ---
+        // Dragging with the mouse rotates the view, so the scene stays
+        // usable without a webcam. The handlers live on window so a drag
+        // that starts on the canvas keeps tracking past its edge.
+        const DRAG_SENSITIVITY = 0.002; // Rotation gained per dragged pixel
+        let dragStartX = null;
+        window.addEventListener('pointerdown', (event) => { dragStartX = event.clientX; });
+        window.addEventListener('pointermove', (event) => {
+            if (dragStartX === null) return;
+            rotationVelocity -= (event.clientX - dragStartX) * DRAG_SENSITIVITY;
+            dragStartX = event.clientX;
+        });
+        window.addEventListener('pointerup', () => { dragStartX = null; });
 
         const uiStatus = document.getElementById('sys-status');
         const uiGesture = document.getElementById('gesture-display');
