@@ -94,7 +94,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -291,4 +291,23 @@ test('dragging with the mouse rotates the view', () => {
     page.velocity = 0;
     page.dispatch('pointermove', { clientX: 200 }); // after release: ignored
     assert.equal(page.velocity, 0);
+});
+
+function fistResults(wristX) {
+    // Every fingertip sits closer to the wrist than its knuckle, so the
+    // page reads this as a fist.
+    const landmarks = [];
+    for (let i = 0; i < 21; i++) landmarks.push({ x: wristX + 0.01, y: 0.5, z: 0 });
+    landmarks[0] = { x: wristX, y: 0.5, z: 0 }; // wrist
+    for (const mcp of [5, 9, 13, 17]) landmarks[mcp] = { x: wristX + 0.05, y: 0.5, z: 0 };
+    return { multiHandLandmarks: [landmarks] };
+}
+
+test('gesture classification reads fist, open, and gun poses', () => {
+    hookObj.onResults(fistResults(0.5));
+    assert.equal(hookObj.gesture, 'FIST');
+    hookObj.onResults(handResults(0.5));
+    assert.equal(hookObj.gesture, 'OPEN');
+    hookObj.onResults(gunResults(0.5));
+    assert.equal(hookObj.gesture, 'GUN');
 });
