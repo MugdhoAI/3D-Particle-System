@@ -390,3 +390,61 @@ test('the heart targets form a filled heart point cloud', () => {
     assert.ok(leftLobe > 0 && rightLobe > 0, 'expected both heart lobes to be populated');
     assert.ok(bottomTip > 0, 'expected the heart bottom tip to be populated');
 });
+
+function heartHandsResults() {
+    // Two hands forming the heart pose: thumb tips meet at the bottom,
+    // index tips meet at the top, the other fingertips curve along the
+    // upper arcs, and the wrists splay out to the sides.
+    function hand(wrist, thumbTip, indexTip, middleTip, ringTip, pinkyTip) {
+        const landmarks = [];
+        for (let i = 0; i < 21; i++) landmarks.push({ x: wrist.x, y: wrist.y, z: 0 });
+        landmarks[0] = wrist;
+        landmarks[4] = thumbTip;
+        landmarks[8] = indexTip;
+        landmarks[12] = middleTip;
+        landmarks[16] = ringTip;
+        landmarks[20] = pinkyTip;
+        return landmarks;
+    }
+    const left = hand(
+        { x: 0.32, y: 0.62, z: 0 }, { x: 0.47, y: 0.60, z: 0 }, { x: 0.485, y: 0.34, z: 0 },
+        { x: 0.36, y: 0.32, z: 0 }, { x: 0.28, y: 0.36, z: 0 }, { x: 0.21, y: 0.44, z: 0 });
+    const right = hand(
+        { x: 0.68, y: 0.62, z: 0 }, { x: 0.53, y: 0.60, z: 0 }, { x: 0.515, y: 0.34, z: 0 },
+        { x: 0.64, y: 0.32, z: 0 }, { x: 0.72, y: 0.36, z: 0 }, { x: 0.79, y: 0.44, z: 0 });
+    return { multiHandLandmarks: [left, right] };
+}
+
+test('two hands in the heart pose read as HEART', () => {
+    const page = loadPage(1);
+    page.onResults(heartHandsResults());
+    assert.equal(page.gesture, 'HEART');
+});
+
+test('two open hands side by side do not read as a heart', () => {
+    const page = loadPage(1);
+    page.onResults({ multiHandLandmarks: [handResults(0.2).multiHandLandmarks[0], handResults(0.7).multiHandLandmarks[0]] });
+    assert.notEqual(page.gesture, 'HEART');
+});
+
+function totalDistanceToHeart(page) {
+    const pos = page.positions;
+    const heart = page.heartTargets;
+    let total = 0;
+    for (let i = 0; i < pos.length; i += 3) {
+        total += Math.hypot(pos[i] - heart[i], pos[i + 1] - heart[i + 1], pos[i + 2] - heart[i + 2]);
+    }
+    return total;
+}
+
+test('the heart pose morphs the particles onto the heart shape', () => {
+    const page = loadPage(1);
+    page.onResults(heartHandsResults());
+    assert.equal(page.gesture, 'HEART');
+    const before = totalDistanceToHeart(page);
+    StubClock.delta = 1 / 60;
+    for (let n = 0; n < 60; n++) page.animate(); // one second of morphing
+    const after = totalDistanceToHeart(page);
+    assert.ok(after < before * 0.05,
+        `expected the morph to nearly complete, distance ${before} to ${after}`);
+});

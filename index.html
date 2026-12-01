@@ -59,6 +59,7 @@
             <div><span class="highlight">Open</span> : Shatter / Explode</div>
             <div><span class="highlight">Gun (L)</span> : Depth Control</div>
             <div><span class="highlight">Swipe</span> : Rotate View</div>
+            <div><span class="highlight">Heart (2 hands)</span> : Form a Heart</div>
         </div>
     </div>
 
@@ -191,7 +192,7 @@
         scene.add(particleSystem);
 
         // --- INTERACTION LOGIC ---
-        let CURRENT_GESTURE = "NONE"; // NONE, FIST, OPEN, GUN, SWIPE
+        let CURRENT_GESTURE = "NONE"; // NONE, FIST, OPEN, GUN, SWIPE, HEART
         let rotationVelocity = 0.001;
         const MAX_FRAME_DELTA = 0.05; // Seconds. Longer frames (tab switch, slow device) are treated as this long
         const ROTATION_FRICTION = 0.95; // Fraction of swipe velocity kept per 1/60s frame
@@ -289,9 +290,54 @@
             return (maxX - minX) * (maxY - minY);
         }
 
+        // --- HEART POSE (TWO HANDS) ---
+        // Both hands up, thumb tips touching at the bottom and index tips
+        // touching at the top, the other fingertips curving along the
+        // upper arcs: the heart-hands pose. Landmark coordinates are
+        // normalized, so distances are fractions of the frame size.
+        const HEART_TIP_TOLERANCE = 0.09; // Tips this close count as touching
+        function analyzeHeartPose(handsLandmarks) {
+            const a = handsLandmarks[0];
+            const b = handsLandmarks[1];
+            const thumbJoinY = (a[4].y + b[4].y) / 2;
+            const indexJoinY = (a[8].y + b[8].y) / 2;
+
+            // The fingertips that form the heart meet in the middle
+            if (getDistance(a[4], b[4]) > HEART_TIP_TOLERANCE) return false;
+            if (getDistance(a[8], b[8]) > HEART_TIP_TOLERANCE) return false;
+
+            // Thumbs meet at the bottom, index fingers at the top
+            if (thumbJoinY < indexJoinY + 0.05) return false;
+
+            // The other fingertips curve along the upper arcs, between
+            // the two joins
+            for (const hand of handsLandmarks) {
+                for (const tip of [12, 16, 20]) {
+                    if (hand[tip].y < indexJoinY - 0.05 || hand[tip].y > thumbJoinY) return false;
+                }
+            }
+
+            // The hands splay out from the joins: wrists well apart while
+            // the fingertips meet
+            if (getDistance(a[0], b[0]) < 0.3) return false;
+
+            return true;
+        }
+
         function onResults(results) {
             uiStatus.innerText = "Tracking Active";
             uiStatus.style.color = "#00ff00";
+
+            // The two-hand heart pose outranks the one-hand gestures:
+            // both hands are busy forming the heart, so neither hand's
+            // own pose should assemble, shatter, or spin the view.
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 1 && analyzeHeartPose(results.multiHandLandmarks)) {
+                CURRENT_GESTURE = "HEART";
+                uiGesture.innerText = "HEART";
+                handWasPresent = false; // A two-hand pose is not a swipe
+                targetZ = 0;
+                return;
+            }
 
             if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
                 const landmarks = results.multiHandLandmarks[0];
@@ -359,7 +405,7 @@
         }});
 
         hands.setOptions({
-            maxNumHands: 1,
+            maxNumHands: 2, // Two, so the heart pose can see both hands
             modelComplexity: 1,
             minDetectionConfidence: 0.6,
             minTrackingConfidence: 0.6
@@ -400,6 +446,7 @@
             // 1. Update Particle Physics
             const posAttr = geometry.attributes.position;
             const targetAttr = geometry.attributes.target;
+            const heartAttr = geometry.attributes.heartTarget;
 
             const speed = 4.0 * delta; // Assembly speed
 
@@ -417,7 +464,15 @@
                 const tz = targetAttr.getZ(i);
 
                 // State Machine
-                if (CURRENT_GESTURE === "OPEN") {
+                if (CURRENT_GESTURE === "HEART") {
+                    // MORPH: Pull every particle onto its heart target, at
+                    // the same strength as the fist assembly
+                    posAttr.setXYZ(i,
+                        px + (heartAttr.getX(i) - px) * speed,
+                        py + (heartAttr.getY(i) - py) * speed,
+                        pz + (heartAttr.getZ(i) - pz) * speed
+                    );
+                } else if (CURRENT_GESTURE === "OPEN") {
                     // SHATTER: Explode outward from center
                     // Calculate vector from center
                     const dist = Math.sqrt(px*px + py*py + pz*pz) + 0.1;
