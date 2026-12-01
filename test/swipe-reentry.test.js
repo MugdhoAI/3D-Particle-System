@@ -49,8 +49,17 @@ class StubClock {
     getDelta() { return StubClock.delta; }
     getElapsedTime() { return 0; }
 }
-class StubHands { setOptions() {} onResults() {} }
-class StubCamera { start() {} }
+class StubHands { setOptions() {} onResults(fn) { StubHands.handler = fn; } }
+class StubCamera {
+    // Tests set StubCamera.failStart to simulate a denied webcam, and
+    // read StubCamera.started to check the page started the camera.
+    static failStart = false;
+    static started = false;
+    start() {
+        StubCamera.started = true;
+        return StubCamera.failStart ? Promise.reject(new Error('denied')) : Promise.resolve();
+    }
+}
 
 // Load the page once per device pixel ratio, so tests can check behaviour
 // that depends on it, such as the pixel ratio cap.
@@ -94,7 +103,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -345,4 +354,21 @@ test('the arrow keys rotate the view', () => {
     assert.equal(page.velocity, 0);
     page.dispatch('keydown', { key: 'a' }); // unrelated keys are ignored
     assert.equal(page.velocity, 0);
+});
+
+test('the camera starts and the tracker is wired to the results handler', () => {
+    const page = loadPage(1);
+    assert.equal(page.cameraStarted, true);
+    assert.equal(page.trackerWired, true);
+});
+
+test('a camera that cannot start reports itself instead of hanging', async () => {
+    StubCamera.failStart = true;
+    try {
+        const page = loadPage(1);
+        await new Promise((resolve) => setImmediate(resolve)); // let the rejection land
+        assert.match(page.statusText, /Camera unavailable/);
+    } finally {
+        StubCamera.failStart = false;
+    }
 });

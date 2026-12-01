@@ -358,7 +358,14 @@
             width: 640,
             height: 480
         });
-        cameraUtils.start();
+        // If the camera cannot start (permission denied, no webcam), say
+        // so instead of leaving the status on Initializing forever. The
+        // scene still loads, and the mouse and keyboard controls still
+        // rotate the view without a camera.
+        cameraUtils.start().catch(() => {
+            uiStatus.innerText = "Camera unavailable: drag or use the arrow keys";
+            uiStatus.style.color = "#ffaa00";
+        });
 
         // --- ANIMATION LOOP ---
         const clock = new THREE.Clock();
