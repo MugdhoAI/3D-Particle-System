@@ -2,7 +2,7 @@
 
 # 3D Particle System
 
-A 3D particle system you control with your hands. 60,000 gold dust particles float as a core with a ring, and your webcam reads your gestures: make a fist to pull the dust together, open your hand to shatter it, hold a gun shape to push it closer or pull it back, swipe to spin the view. Without a webcam, dragging with the mouse rotates the view.
+A 3D particle system you control with your hands. 60,000 gold dust particles float as a core with a ring, and your webcam reads your gestures: make a fist to pull the dust together, open your hand to shatter it, hold a gun shape to push it closer or pull it back, swipe to spin the view, or form a heart with both hands to morph the dust into a heart shape. Without a webcam, dragging with the mouse or pressing the arrow keys rotates the view, and if the camera cannot start the page says so instead of hanging.
 
 **Live demo:** https://3d-particle-system-nu.vercel.app/ (needs a webcam)
 
@@ -22,7 +22,9 @@ Serving over HTTP is the reliable path for camera access. Opening the file direc
 | Open hand | Shatter / explode |
 | Gun (L shape) | Depth control: move your hand toward or away from the camera |
 | Swipe | Rotate the view |
+| Heart (two hands) | Morph into a heart shape |
 | Mouse drag | Rotate the view, no webcam needed |
+| Arrow keys | Rotate the view, no webcam needed |
 
 ## How it works
 
@@ -38,4 +40,4 @@ Regression tests run with Node.js, no extra packages needed:
 node --test test/swipe-reentry.test.js
 ```
 
-They cover swipe momentum, what happens when your hand leaves the frame and comes back, gesture reset, the shatter radius bound, the pixel ratio cap and its fallback, frame timing, swipe friction, the idle spin direction, gesture classification, mouse drag rotation, and shattering a particle at the exact center.
+They cover swipe momentum, what happens when your hand leaves the frame and comes back, gesture reset, the shatter radius bound, the pixel ratio cap and its fallback, frame timing, swipe friction, the idle spin direction, gesture classification, mouse drag rotation, keyboard rotation, the gun depth range, camera startup and what happens when the camera cannot start, the heart point cloud, the two hand heart pose, the morph onto the heart shape, and shattering a particle at the exact center.
