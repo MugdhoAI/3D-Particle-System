@@ -84,7 +84,7 @@
 
         const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Cap at 2: higher ratios cost fill rate on a 60,000 particle scene with no visible gain
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 60,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
         document.body.appendChild(renderer.domElement);
 
         // --- TEXTURE GENERATION (Dust Look) ---

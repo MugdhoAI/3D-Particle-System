@@ -251,3 +251,8 @@ test('the idle spin keeps the direction of a decayed swipe', () => {
     assert.equal(page.velocity, -0.0005,
         `expected the idle spin to stay leftward, got ${page.velocity}`);
 });
+
+test('pixel ratio falls back to 1 when devicePixelRatio is missing', () => {
+    const page = loadPage(undefined);
+    assert.equal(page.pixelRatio, 1);
+});
