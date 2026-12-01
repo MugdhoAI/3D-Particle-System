@@ -90,7 +90,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -266,4 +266,10 @@ test('a particle at the exact center still shatters outward', () => {
     page.animate();
     const moved = Math.hypot(pos[0], pos[1], pos[2]);
     assert.ok(moved > 0, `expected the center particle to move, stayed at ${moved}`);
+});
+
+test('the geometry carries no unused size attribute', () => {
+    const page = loadPage(1);
+    assert.ok(!page.attributeNames.includes('size'),
+        `expected no size attribute, got ${page.attributeNames.join(', ')}`);
 });

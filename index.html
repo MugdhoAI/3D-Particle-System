@@ -115,7 +115,6 @@
         const targets = new Float32Array(PARTICLE_COUNT * 3); // Assembled state
         const velocities = new Float32Array(PARTICLE_COUNT * 3); // For shattering
         const colors = new Float32Array(PARTICLE_COUNT * 3);
-        const sizes = new Float32Array(PARTICLE_COUNT);
 
         const colorObj = new THREE.Color();
 
@@ -156,15 +155,11 @@
             colors[i*3] = colorObj.r;
             colors[i*3+1] = colorObj.g;
             colors[i*3+2] = colorObj.b;
-
-            // Varied sizes for dust effect
-            sizes[i] = Math.random() * 0.8 + 0.2;
         }
 
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setAttribute('target', new THREE.BufferAttribute(targets, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-        geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
         const material = new THREE.PointsMaterial({
             size: 0.5,
