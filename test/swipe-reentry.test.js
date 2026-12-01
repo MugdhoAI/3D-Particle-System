@@ -103,7 +103,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -371,4 +371,22 @@ test('a camera that cannot start reports itself instead of hanging', async () =>
     } finally {
         StubCamera.failStart = false;
     }
+});
+
+test('the heart targets form a filled heart point cloud', () => {
+    const page = loadPage(1);
+    const heart = page.heartTargets;
+    assert.equal(heart.length, page.positions.length);
+    let leftLobe = 0, rightLobe = 0, bottomTip = 0;
+    for (let i = 0; i < heart.length; i += 3) {
+        const x = heart[i], y = heart[i + 1], z = heart[i + 2];
+        assert.ok(Math.abs(x) <= 19.3, `heart x out of range: ${x}`);
+        assert.ok(y >= -20.5 && y <= 14.5, `heart y out of range: ${y}`);
+        assert.ok(Math.abs(z) <= 1.5, `heart z out of range: ${z}`);
+        if (y > 13 && x < -5) leftLobe++;
+        if (y > 13 && x > 5) rightLobe++;
+        if (y < -19) bottomTip++;
+    }
+    assert.ok(leftLobe > 0 && rightLobe > 0, 'expected both heart lobes to be populated');
+    assert.ok(bottomTip > 0, 'expected the heart bottom tip to be populated');
 });

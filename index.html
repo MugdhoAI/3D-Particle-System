@@ -160,6 +160,22 @@
         geometry.setAttribute('target', new THREE.BufferAttribute(targets, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
+        // --- HEART SHAPE ---
+        // A second set of targets in the shape of a heart, built from the
+        // classic parametric heart curve and filled inward from the
+        // outline. The heart pose morphs the particles onto these.
+        const heartTargets = new Float32Array(PARTICLE_COUNT * 3);
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            const t = Math.random() * 2 * Math.PI;
+            const fill = Math.sqrt(Math.random()); // Uniform fill of the outline
+            const curveX = 16 * Math.pow(Math.sin(t), 3);
+            const curveY = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+            heartTargets[i*3] = curveX * fill * 1.2;
+            heartTargets[i*3+1] = curveY * fill * 1.2;
+            heartTargets[i*3+2] = (Math.random() - 0.5) * 3; // Thin slab, like the flat ring
+        }
+        geometry.setAttribute('heartTarget', new THREE.BufferAttribute(heartTargets, 3));
+
         const material = new THREE.PointsMaterial({
             size: 0.5,
             vertexColors: true,
