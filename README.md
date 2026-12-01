@@ -2,7 +2,7 @@
 
 # 3D Particle System
 
-A 3D particle system you control with your hands. 60,000 gold dust particles float as a core with a ring, and your webcam reads your gestures: make a fist to pull the dust together, open your hand to shatter it, hold a gun shape to push it closer or pull it back, swipe to spin the view.
+A 3D particle system you control with your hands. 60,000 gold dust particles float as a core with a ring, and your webcam reads your gestures: make a fist to pull the dust together, open your hand to shatter it, hold a gun shape to push it closer or pull it back, swipe to spin the view. Without a webcam, dragging with the mouse rotates the view.
 
 **Live demo:** https://3d-particle-system-nu.vercel.app/ (needs a webcam)
 
@@ -22,6 +22,7 @@ Serving over HTTP is the reliable path for camera access. Opening the file direc
 | Open hand | Shatter / explode |
 | Gun (L shape) | Depth control: move your hand toward or away from the camera |
 | Swipe | Rotate the view |
+| Mouse drag | Rotate the view, no webcam needed |
 
 ## How it works
 
@@ -37,4 +38,4 @@ Regression tests run with Node.js, no extra packages needed:
 node --test test/swipe-reentry.test.js
 ```
 
-They cover swipe momentum, what happens when your hand leaves the frame and comes back, gesture reset, the shatter radius bound, the pixel ratio cap, frame timing, and swipe friction.
+They cover swipe momentum, what happens when your hand leaves the frame and comes back, gesture reset, the shatter radius bound, the pixel ratio cap and its fallback, frame timing, swipe friction, the idle spin direction, gesture classification, mouse drag rotation, and shattering a particle at the exact center.
