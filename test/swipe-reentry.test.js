@@ -256,3 +256,14 @@ test('pixel ratio falls back to 1 when devicePixelRatio is missing', () => {
     const page = loadPage(undefined);
     assert.equal(page.pixelRatio, 1);
 });
+
+test('a particle at the exact center still shatters outward', () => {
+    const page = loadPage(1);
+    const pos = page.positions;
+    pos[0] = 0; pos[1] = 0; pos[2] = 0; // particle 0 sits at the center
+    page.gesture = 'OPEN';
+    StubClock.delta = 1 / 60;
+    page.animate();
+    const moved = Math.hypot(pos[0], pos[1], pos[2]);
+    assert.ok(moved > 0, `expected the center particle to move, stayed at ${moved}`);
+});

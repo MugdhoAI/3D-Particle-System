@@ -381,9 +381,21 @@
                     // SHATTER: Explode outward from center
                     // Calculate vector from center
                     const dist = Math.sqrt(px*px + py*py + pz*pz) + 0.1;
-                    const dirX = px / dist;
-                    const dirY = py / dist;
-                    const dirZ = pz / dist;
+                    let dirX = px / dist;
+                    let dirY = py / dist;
+                    let dirZ = pz / dist;
+
+                    // A particle sitting exactly at the center has no
+                    // direction to explode along, so it never moves. Give
+                    // it a fixed spread direction from its index instead.
+                    if (dist === 0.1) {
+                        const angle = i * 2.399963; // golden angle
+                        dirX = Math.cos(angle);
+                        dirY = Math.sin(angle);
+                        dirZ = Math.sin(angle * 0.7);
+                        const len = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
+                        dirX /= len; dirY /= len; dirZ /= len;
+                    }
 
                     // Add velocity
                     let nx = px + dirX * 40 * delta;
