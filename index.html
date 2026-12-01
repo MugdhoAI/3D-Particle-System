@@ -201,6 +201,16 @@
         });
         window.addEventListener('pointerup', () => { dragStartX = null; });
 
+        // --- KEYBOARD ROTATION ---
+        // The arrow keys spin the view too, for setups where dragging is
+        // awkward. The signs match the swipe and drag convention: right
+        // turns the view the same way as a rightward swipe.
+        const KEY_KICK = 0.05; // Rotation velocity added per key press
+        window.addEventListener('keydown', (event) => {
+            if (event.key === 'ArrowLeft') rotationVelocity += KEY_KICK;
+            else if (event.key === 'ArrowRight') rotationVelocity -= KEY_KICK;
+        });
+
         const uiStatus = document.getElementById('sys-status');
         const uiGesture = document.getElementById('gesture-display');
         const videoElement = document.getElementById('input_video');

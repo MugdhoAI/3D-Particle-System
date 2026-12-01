@@ -334,3 +334,15 @@ test('gun depth control maps hand size to the depth range', () => {
     assert.equal(hookObj.gesture, 'GUN');
     assert.equal(hookObj.targetZ, -50);
 });
+
+test('the arrow keys rotate the view', () => {
+    const page = loadPage(1);
+    page.velocity = 0;
+    page.dispatch('keydown', { key: 'ArrowRight' });
+    assert.ok(Math.abs(page.velocity - (-0.05)) < 1e-9,
+        `expected velocity -0.05 from ArrowRight, got ${page.velocity}`);
+    page.dispatch('keydown', { key: 'ArrowLeft' });
+    assert.equal(page.velocity, 0);
+    page.dispatch('keydown', { key: 'a' }); // unrelated keys are ignored
+    assert.equal(page.velocity, 0);
+});
