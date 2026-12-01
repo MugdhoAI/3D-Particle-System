@@ -242,3 +242,12 @@ test('swipe friction decays per second, not per frame', () => {
     assert.ok(at60.velocity > 0.0005 && at60.velocity < 0.02,
         `expected partial decay, got ${at60.velocity}`);
 });
+
+test('the idle spin keeps the direction of a decayed swipe', () => {
+    const page = loadPage(1);
+    page.velocity = -0.02; // a leftward swipe
+    StubClock.delta = 1 / 60;
+    for (let n = 0; n < 80; n++) page.animate(); // decay below the idle floor
+    assert.equal(page.velocity, -0.0005,
+        `expected the idle spin to stay leftward, got ${page.velocity}`);
+});

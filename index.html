@@ -428,8 +428,10 @@
             // the same rate per second on a 120Hz display as on a 60Hz one
             // instead of twice as fast.
             rotationVelocity *= Math.pow(ROTATION_FRICTION, delta * 60);
-            // Keep a minimum idle spin
-            if (Math.abs(rotationVelocity) < 0.0005) rotationVelocity = 0.0005;
+            // Keep a minimum idle spin, in the direction the view was
+            // already turning. Forcing a positive value here would flip a
+            // slow leftward swipe into a rightward spin.
+            if (Math.abs(rotationVelocity) < 0.0005) rotationVelocity = rotationVelocity < 0 ? -0.0005 : 0.0005;
 
             particleSystem.rotation.y += rotationVelocity;
 
