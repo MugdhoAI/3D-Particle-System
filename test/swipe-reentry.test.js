@@ -80,10 +80,19 @@ class StubCamera {
 }
 
 // Load the page once per device pixel ratio, so tests can check behaviour
-// that depends on it, such as the pixel ratio cap.
-function loadPage(devicePixelRatio) {
+// that depends on it, such as the pixel ratio cap. Timers are fake so the
+// hand tracking loading timeout can be fired on demand.
+function loadPage(devicePixelRatio, options = {}) {
+    const timers = new Map();
+    let nextTimerId = 1;
     const sandbox = {
         console,
+        setTimeout(fn, delay) {
+            const id = nextTimerId++;
+            timers.set(id, { fn, delay });
+            return id;
+        },
+        clearTimeout(id) { timers.delete(id); },
         window: {
             innerWidth: 800, innerHeight: 600, devicePixelRatio,
             __listeners: {},
@@ -120,8 +129,8 @@ function loadPage(devicePixelRatio) {
             Vector3: StubVector3,
             Clock: StubClock,
         },
-        Hands: StubHands,
-        Camera: StubCamera,
+        Hands: options.missingTracker ? undefined : StubHands,
+        Camera: options.missingTracker ? undefined : StubCamera,
     };
     vm.createContext(sandbox);
 
@@ -130,6 +139,13 @@ function loadPage(devicePixelRatio) {
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
+    hookObj.pendingTimerDelays = () => [...timers.values()].map((timer) => timer.delay);
+    hookObj.runTimers = () => {
+        const pending = [...timers.values()];
+        timers.clear();
+        for (const timer of pending) timer.fn();
+        return pending.map((timer) => timer.delay);
+    };
     return hookObj;
 }
 
@@ -476,9 +492,57 @@ test('a camera that cannot start reports itself instead of hanging', async () =>
         const page = loadPage(1);
         await new Promise((resolve) => setImmediate(resolve)); // let the rejection land
         assert.match(page.statusText, /Camera unavailable/);
+        assert.deepEqual(page.pendingTimerDelays(), []);
     } finally {
         StubCamera.failStart = false;
     }
+});
+
+test('hand tracking shows a loading state, then hands over cleanly', () => {
+    const page = loadPage(1);
+    assert.equal(page.statusText, 'Loading hand tracking...');
+    assert.deepEqual(page.pendingTimerDelays(), [20000]);
+
+    page.velocity = 0;
+    page.dispatch('keydown', { key: 'ArrowRight' });
+    assert.ok(Math.abs(page.velocity - (-0.05)) < 1e-9,
+        'keyboard rotation should work while hand tracking loads');
+    StubClock.delta = 1 / 60;
+    page.animate();
+
+    page.onResults(noHandResults);
+    assert.equal(page.statusText, 'No Hand Detected');
+    assert.deepEqual(page.pendingTimerDelays(), []);
+    page.onResults(handResults(0.5));
+    assert.equal(page.statusText, 'Tracking Active');
+    assert.deepEqual(page.runTimers(), []);
+    assert.equal(page.statusText, 'Tracking Active');
+});
+
+test('a slow hand tracking load falls back, then recovers on late results', () => {
+    const page = loadPage(1);
+    assert.deepEqual(page.runTimers(), [20000]);
+    assert.match(page.statusText, /Hand tracking is taking long/);
+    assert.match(page.statusText, /drag or use the arrow keys/);
+
+    page.velocity = 0;
+    page.dispatch('pointerdown', { clientX: 100 });
+    page.dispatch('pointermove', { clientX: 150 });
+    assert.ok(page.velocity < 0, 'mouse drag should work after the loading timeout');
+
+    page.onResults(handResults(0.5));
+    assert.equal(page.statusText, 'Tracking Active');
+});
+
+test('missing hand tracking scripts still leave a usable scene', () => {
+    const page = loadPage(1, { missingTracker: true });
+    assert.match(page.statusText, /Camera unavailable/);
+    assert.deepEqual(page.pendingTimerDelays(), []);
+    page.velocity = 0;
+    page.dispatch('keydown', { key: 'ArrowLeft' });
+    assert.ok(Math.abs(page.velocity - 0.05) < 1e-9);
+    StubClock.delta = 1 / 60;
+    page.animate();
 });
 
 test('the heart targets form a filled heart point cloud', () => {

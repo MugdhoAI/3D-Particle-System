@@ -51,7 +51,7 @@
 
     <div id="ui-layer">
         <h1>Dust Particle System</h1>
-        <div class="status-line">System: <span id="sys-status">Initializing...</span></div>
+        <div class="status-line">System: <span id="sys-status">Loading hand tracking...</span></div>
         <div class="status-line">Quality: <span id="quality-status">Full</span></div>
         <div id="gesture-display">WAITING</div>
 
@@ -629,6 +629,57 @@
         const uiGesture = document.getElementById('gesture-display');
         const videoElement = document.getElementById('input_video');
 
+        // Hand tracking loads in the background while the globe,
+        // stream, mouse drag, and arrow keys already work. The first
+        // tracking result ends the loading state. If the camera or
+        // tracker cannot start, say so at once; if neither happens,
+        // a timeout replaces the loading message with the fallback
+        // controls instead of leaving it on screen forever. A late
+        // tracking result can still recover from that timeout.
+        const TRACKING_LOAD_TIMEOUT_MS = 20000;
+        let trackingState = 'loading'; // loading, ready, timeout, unavailable
+        let trackingLoadTimer = null;
+
+        function setTrackingStatus(text, color) {
+            uiStatus.innerText = text;
+            uiStatus.style.color = color;
+        }
+
+        function clearTrackingLoadTimer() {
+            if (trackingLoadTimer !== null) {
+                clearTimeout(trackingLoadTimer);
+                trackingLoadTimer = null;
+            }
+        }
+
+        function markTrackingReady() {
+            if (trackingState === 'ready') return;
+            trackingState = 'ready';
+            clearTrackingLoadTimer();
+        }
+
+        function markTrackingUnavailable() {
+            if (trackingState === 'ready') return;
+            trackingState = 'unavailable';
+            clearTrackingLoadTimer();
+            setTrackingStatus(
+                'Camera unavailable: drag or use the arrow keys', '#ffaa00');
+        }
+
+        function startTrackingLoadTimeout() {
+            clearTrackingLoadTimer();
+            trackingLoadTimer = setTimeout(() => {
+                trackingLoadTimer = null;
+                if (trackingState !== 'loading') return;
+                trackingState = 'timeout';
+                setTrackingStatus(
+                    'Hand tracking is taking long: drag or use the arrow keys',
+                    '#ffaa00');
+            }, TRACKING_LOAD_TIMEOUT_MS);
+        }
+
+        setTrackingStatus('Loading hand tracking...', '#EEDC82');
+
         // --- AUTO QUALITY SCALING ---
         // Weaker machines step down in stages so the scene stays
         // smooth: first the pixel ratio drops to 1, then the drawn
@@ -812,8 +863,8 @@
         }
 
         function onResults(results) {
-            uiStatus.innerText = "Tracking Active";
-            uiStatus.style.color = "#00ff00";
+            markTrackingReady();
+            setTrackingStatus('Tracking Active', '#00ff00');
 
             const landmarksList = results.multiHandLandmarks || [];
 
@@ -837,8 +888,7 @@
                 updateGesture("NONE");
                 targetZ = 0;
                 uiGesture.innerText = CURRENT_GESTURE === "NONE" ? "WAITING..." : CURRENT_GESTURE;
-                uiStatus.innerText = "No Hand Detected";
-                uiStatus.style.color = "#ffaa00";
+                setTrackingStatus('No Hand Detected', '#ffaa00');
                 return;
             }
 
@@ -917,34 +967,35 @@
         }
 
         // --- MEDIAPIPE INIT ---
-        const hands = new Hands({locateFile: (file) => {
-            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
-        }});
+        // A failed script load, denied camera permission, or missing
+        // webcam must not stop the scene. The animation loop below
+        // starts either way, with mouse and keyboard rotation.
+        try {
+            const hands = new Hands({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }});
 
-        hands.setOptions({
-            maxNumHands: 2, // Two, so the heart pose can see both hands
-            modelComplexity: 1,
-            minDetectionConfidence: 0.6,
-            minTrackingConfidence: 0.6
-        });
+            hands.setOptions({
+                maxNumHands: 2, // Two, so the heart pose can see both hands
+                modelComplexity: 1,
+                minDetectionConfidence: 0.6,
+                minTrackingConfidence: 0.6
+            });
 
-        hands.onResults(onResults);
+            hands.onResults(onResults);
 
-        const cameraUtils = new Camera(videoElement, {
-            onFrame: async () => {
-                await hands.send({image: videoElement});
-            },
-            width: 640,
-            height: 480
-        });
-        // If the camera cannot start (permission denied, no webcam), say
-        // so instead of leaving the status on Initializing forever. The
-        // scene still loads, and the mouse and keyboard controls still
-        // rotate the view without a camera.
-        cameraUtils.start().catch(() => {
-            uiStatus.innerText = "Camera unavailable: drag or use the arrow keys";
-            uiStatus.style.color = "#ffaa00";
-        });
+            const cameraUtils = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+            startTrackingLoadTimeout();
+            cameraUtils.start().catch(markTrackingUnavailable);
+        } catch (error) {
+            markTrackingUnavailable();
+        }
 
         // --- ANIMATION LOOP ---
         const clock = new THREE.Clock();
