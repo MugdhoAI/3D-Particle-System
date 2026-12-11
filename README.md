@@ -2,7 +2,7 @@
 
 # 3D Particle System
 
-A 3D particle system you control with your hands. 60,000 gold dust particles rest as a dotted globe with a thin tilted ring, the same base form as the banner above, and your webcam reads your gestures: make a fist to pull the dust together, open your hand to shatter it, hold a gun shape to push it closer or pull it back, swipe to spin the view, or form a heart with both hands to morph the dust into a heart shape. Without a webcam, dragging with the mouse or pressing the arrow keys rotates the view, and if the camera cannot start the page says so instead of hanging.
+A 3D particle system you control with your hands. 90,000 gold dust particles rest as a dotted globe with a thin tilted ring of fine nano dust, the same base form as the banner above, and your webcam reads your gestures: make a fist to pull the dust together, open your hand to shatter it across the screen, hold a gun shape to push it closer or pull it back, swipe to spin the view, hold the gun shape with one hand and swipe with the other to control depth and rotation together, or form a heart with both hands to morph the dust into a heart shape. Without a webcam, dragging with the mouse or pressing the arrow keys rotates the view, and if the camera cannot start the page says so instead of hanging.
 
 **Live demo:** https://3d-particle-system-nu.vercel.app/ (needs a webcam)
 
@@ -22,14 +22,15 @@ Serving over HTTP is the reliable path for camera access. Opening the file direc
 | Open hand | Shatter / explode |
 | Gun (L shape) | Depth control: move your hand toward or away from the camera |
 | Swipe | Rotate the view |
+| Gun (L shape) + swipe (two hands) | Depth control with one hand, rotate with the other |
 | Heart (two hands) | Morph into a heart shape |
 | Mouse drag | Rotate the view, no webcam needed |
 | Arrow keys | Rotate the view, no webcam needed |
 
 ## How it works
 
-- Three.js (r128) renders the 60,000 particles as a Fibonacci globe shell with a thin tilted Saturn style ring, each particle with its own size and brightness from a small glow shader. The view spins around the ring axis, so the globe turns inside its ring.
-- MediaPipe Hands tracks one hand from the webcam and classifies each gesture from the 21 hand landmarks.
+- Three.js (r128) renders the 90,000 particles as a Fibonacci globe shell of 42,000 grains with a thin tilted Saturn style ring of 48,000 finer nano particles, each particle with its own size and brightness from a small glow shader. The open hand shatter eases every particle out to a random point across the screen volume, and gesture hysteresis keeps a briefly misread hand from dragging the scatter back into the core. The view spins around the ring axis, so the globe turns inside its ring.
+- MediaPipe Hands tracks up to two hands from the webcam and classifies each gesture from the 21 hand landmarks. Each hand keeps its own identity and role, so a gun hand controls depth while the other hand rotates the view.
 - Everything is one static file, `index.html`. No build step, nothing to install.
 
 ## Tests
@@ -40,4 +41,4 @@ Regression tests run with Node.js, no extra packages needed:
 node --test test/swipe-reentry.test.js
 ```
 
-They cover swipe momentum, what happens when your hand leaves the frame and comes back, gesture reset, the shatter radius bound, the pixel ratio cap and its fallback, frame timing, swipe friction, the idle spin direction, gesture classification, mouse drag rotation, keyboard rotation, the gun depth range, camera startup and what happens when the camera cannot start, the heart point cloud, the two hand heart pose, the morph onto the heart shape, shattering a particle at the exact center, the per particle size attribute, the globe shell and tilted ring base form, and the assembled start.
+They cover swipe momentum, what happens when your hand leaves the frame and comes back, gesture reset, the screen filling scatter and its reshuffle on every shatter, gesture hysteresis against brief misreads, the two hand depth and rotate roles, the pixel ratio cap and its fallback, frame timing, swipe friction, the idle spin direction, gesture classification, mouse drag rotation, keyboard rotation, the gun depth range, camera startup and what happens when the camera cannot start, the heart point cloud, the two hand heart pose, the morph onto the heart shape, shattering a particle at the exact center, the per particle size attribute with finer nano ring grains, the globe shell and tilted nano ring base form, and the assembled start.

@@ -375,7 +375,7 @@ test('the geometry carries a varied per-particle size attribute', () => {
     assert.equal(sizes.length, page.positions.length / 3);
     let min = Infinity, max = -Infinity;
     for (const size of sizes) {
-        assert.ok(size >= 0.12 && size <= 0.47, `size out of range: ${size}`);
+        assert.ok(size >= 0.06 && size <= 0.47, `size out of range: ${size}`);
         if (size < min) min = size;
         if (size > max) max = size;
     }
@@ -569,7 +569,7 @@ test('the base form targets are a globe shell with a thin tilted ring', () => {
         }
     }
     assert.equal(shell, 42000, 'expected the core on the globe shell');
-    assert.equal(ring, 18000, 'expected the rest in the ring');
+    assert.equal(ring, 48000, 'expected the rest in the nano ring');
     // Tilted, not flat: the ring reaches well above and below the center
     // line while staying inside its outer radius sideways.
     assert.ok(ringMaxY > 6 && ringMinY < -6, `ring looks flat: y ${ringMinY} to ${ringMaxY}`);
@@ -676,4 +676,24 @@ test('a fist beside a gun hand does not assemble', () => {
         labeled(gunResults(0.3), 'Left'),
         labeled(fistResults(0.7), 'Right')));
     assert.equal(page.gesture, 'GUN');
+});
+
+test('ring particles are finer nano dust than the core grains', () => {
+    const page = loadPage(1);
+    const sizes = page.sizes;
+    assert.equal(sizes.length, 90000, 'expected 90,000 particles in total');
+    let coreTotal = 0, ringTotal = 0, ringMax = 0;
+    for (let i = 0; i < sizes.length; i++) {
+        if (i < 42000) {
+            coreTotal += sizes[i];
+        } else {
+            ringTotal += sizes[i];
+            if (sizes[i] > ringMax) ringMax = sizes[i];
+        }
+    }
+    const coreMean = coreTotal / 42000;
+    const ringMean = ringTotal / 48000;
+    assert.ok(ringMax <= 0.24, `ring grain too coarse for nano dust: ${ringMax}`);
+    assert.ok(ringMean < coreMean * 0.75,
+        `expected the ring finer than the core, ring mean ${ringMean} core mean ${coreMean}`);
 });

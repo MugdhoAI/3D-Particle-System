@@ -60,6 +60,7 @@
             <div><span class="highlight">Gun (L)</span> : Depth Control</div>
             <div><span class="highlight">Swipe</span> : Rotate View</div>
             <div><span class="highlight">Heart (2 hands)</span> : Form a Heart</div>
+            <div><span class="highlight">Gun + Swipe (2 hands)</span> : Depth + Rotate</div>
         </div>
     </div>
 
@@ -72,8 +73,8 @@
 
     <script>
         // --- CONFIGURATION ---
-        const PARTICLE_COUNT = 60000;
-        const CORE_COUNT = 42000; // Globe shell particles; the rest form the ring
+        const PARTICLE_COUNT = 90000;
+        const CORE_COUNT = 42000; // Globe shell particles; the other 48,000 are fine nano dust in the ring
         const GLOBE_RADIUS = 15;
         const RING_RADIUS = GLOBE_RADIUS * 1.4; // Ring center line, hugging the globe
         const RING_TILT = 0.32; // Radians the ring plane tips toward the viewer
@@ -92,7 +93,7 @@
 
         const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 60,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 90,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
         document.body.appendChild(renderer.domElement);
 
         // --- PARTICLE GEOMETRY ---
@@ -169,11 +170,13 @@
             colors[i*3+2] = colorObj.b * brightness;
 
             // Sizes: mostly fine dust, a few larger grains. The squared
-            // random keeps big points rare, like the hero dots.
+            // random keeps big points rare, like the hero dots. Ring
+            // particles run finer than core grains, nano dust balancing
+            // the dense globe shell.
             const grain = Math.random();
             sizes[i] = i < CORE_COUNT
                 ? 0.16 + grain * grain * 0.30
-                : 0.13 + grain * grain * 0.26;
+                : 0.07 + grain * grain * 0.16;
         }
 
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
