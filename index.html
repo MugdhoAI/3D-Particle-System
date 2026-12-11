@@ -420,6 +420,54 @@
         const streamSystem = new THREE.Points(streamGeometry, streamMaterial);
         scene.add(streamSystem);
 
+        // --- CORE GLOW ---
+        // A soft warm halo behind the globe, like the hero banner: a
+        // radial gradient sprite, additive, breathing slowly. It
+        // renders behind the particles and never washes out the
+        // dotted shell.
+        const HALO_SIZE = GLOBE_RADIUS * 4.3; // Sprite width, glow reaching past the ring
+        const haloCanvas = document.createElement('canvas');
+        haloCanvas.width = 256;
+        haloCanvas.height = 256;
+        const haloContext = haloCanvas.getContext('2d');
+        const haloGradient = haloContext.createRadialGradient(128, 128, 0, 128, 128, 128);
+        haloGradient.addColorStop(0, 'rgba(255, 190, 80, 0.55)');
+        haloGradient.addColorStop(0.25, 'rgba(240, 170, 60, 0.28)');
+        haloGradient.addColorStop(0.55, 'rgba(212, 175, 55, 0.10)');
+        haloGradient.addColorStop(1, 'rgba(212, 175, 55, 0)');
+        haloContext.fillStyle = haloGradient;
+        haloContext.fillRect(0, 0, 256, 256);
+        const haloMaterial = new THREE.SpriteMaterial({
+            map: new THREE.CanvasTexture(haloCanvas),
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            transparent: true,
+            opacity: 0.55
+        });
+        const halo = new THREE.Sprite(haloMaterial);
+        halo.scale.set(HALO_SIZE, HALO_SIZE, 1);
+        halo.renderOrder = -1; // Behind every particle
+        scene.add(halo);
+
+        // Halo state driven by the gesture, same family as the
+        // stream: the heart fades it away, the shatter dims it to a
+        // faint ember, a fist makes the core burn a little brighter.
+        let haloFade = 1;
+        let haloBoost = 1;
+        function updateHalo(delta, time) {
+            const fadeTarget = CURRENT_GESTURE === "HEART" ? 0
+                : CURRENT_GESTURE === "OPEN" ? 0.18 : 1;
+            const fadeRate = fadeTarget < haloFade ? 2.2 : 1.4;
+            haloFade += (fadeTarget - haloFade) * Math.min(1, fadeRate * delta);
+            const boostTarget = CURRENT_GESTURE === "FIST" ? 1.18 : 1;
+            haloBoost += (boostTarget - haloBoost) * Math.min(1, 2.5 * delta);
+            const breathing = 0.92 + 0.08 * Math.sin(time * 0.8);
+            haloMaterial.opacity = 0.55 * haloFade * breathing * haloBoost;
+            const scale = HALO_SIZE * (1 + 0.03 * Math.sin(time * 0.8));
+            halo.scale.set(scale, scale, 1);
+            halo.position.z = particleSystem.position.z;
+        }
+
         // Stream state driven by the gesture: a fist pulls matter in
         // faster, the shatter and the heart fade the stream away.
         let streamFade = 1;
@@ -849,6 +897,7 @@
 
             // Accretion stream rides the same spin and depth
             updateStream(delta);
+            updateHalo(delta, time);
 
             // 3. Render
             renderer.render(scene, camera);

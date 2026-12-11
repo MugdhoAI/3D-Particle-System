@@ -51,10 +51,20 @@ class StubRenderer {
     render() {}
 }
 class StubClock {
-    // Tests set StubClock.delta to simulate short or long frames.
+    // Tests set StubClock.delta to simulate short or long frames,
+    // and StubClock.elapsed to move the breathing halo through time.
     static delta = 1 / 60;
+    static elapsed = 0;
     getDelta() { return StubClock.delta; }
-    getElapsedTime() { return 0; }
+    getElapsedTime() { return StubClock.elapsed; }
+}
+class StubSprite {
+    constructor(material) {
+        this.material = material;
+        this.position = { x: 0, y: 0, z: 0 };
+        this.scale = { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } };
+        this.renderOrder = 0;
+    }
 }
 class StubHands { setOptions() {} onResults(fn) { StubHands.handler = fn; } }
 class StubCamera {
@@ -102,6 +112,8 @@ function loadPage(devicePixelRatio) {
             Color: StubColor,
             PointsMaterial: class {},
             ShaderMaterial: class { constructor(params) { Object.assign(this, params); } },
+            SpriteMaterial: class { constructor(params) { Object.assign(this, params); } },
+            Sprite: StubSprite,
             AdditiveBlending: 2,
             Points: StubPoints,
             Vector3: StubVector3,
@@ -113,7 +125,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; }, get streamCount() { return STREAM_COUNT; }, get streamPositions() { return streamGeometry.attributes.position.array; }, get streamGlow() { return streamGeometry.attributes.glow.array; }, get streamProgress() { return streamProgress; }, get streamFade() { return streamFade; }, get streamSpeed() { return streamSpeed; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; }, get streamCount() { return STREAM_COUNT; }, get streamPositions() { return streamGeometry.attributes.position.array; }, get streamGlow() { return streamGeometry.attributes.glow.array; }, get streamProgress() { return streamProgress; }, get streamFade() { return streamFade; }, get streamSpeed() { return streamSpeed; }, get haloOpacity() { return haloMaterial.opacity; }, get haloScale() { return halo.scale.x; }, get haloFade() { return haloFade; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -792,4 +804,48 @@ test('a fist pulls the stream in faster and the shatter fades it out', () => {
     for (let frame = 0; frame < 120; frame++) page.animate();
     assert.ok(page.streamFade < 0.05,
         `expected the heart to fade the stream away, got ${page.streamFade}`);
+});
+
+test('the core glow halo sits behind the globe and breathes', () => {
+    const page = loadPage(1);
+    StubClock.delta = 1 / 60;
+    page.gesture = 'NONE';
+    StubClock.elapsed = 0;
+    page.animate();
+    const scaleAtZero = page.haloScale;
+    const opacityAtZero = page.haloOpacity;
+    assert.ok(scaleAtZero > 60 && scaleAtZero < 70,
+        `expected halo width about 64 world units, got ${scaleAtZero}`);
+    assert.ok(opacityAtZero > 0.4 && opacityAtZero < 0.65,
+        `expected a soft halo opacity, got ${opacityAtZero}`);
+    // Half a breathing cycle later the halo swells and brightens.
+    StubClock.elapsed = Math.PI / 0.8 / 2;
+    page.animate();
+    assert.ok(page.haloScale > scaleAtZero,
+        `expected the halo to swell, ${scaleAtZero} to ${page.haloScale}`);
+    assert.ok(page.haloOpacity > opacityAtZero,
+        `expected the halo to brighten, ${opacityAtZero} to ${page.haloOpacity}`);
+    StubClock.elapsed = 0;
+});
+
+test('the heart fades the halo away and the shatter dims it', () => {
+    const page = loadPage(1);
+    StubClock.delta = 0.05;
+    StubClock.elapsed = 0;
+    page.gesture = 'HEART';
+    for (let frame = 0; frame < 80; frame++) page.animate();
+    assert.ok(page.haloFade < 0.05,
+        `expected the heart to fade the halo away, got ${page.haloFade}`);
+    assert.ok(page.haloOpacity < 0.03,
+        `expected near invisible halo in the heart, got ${page.haloOpacity}`);
+
+    page.gesture = 'NONE';
+    for (let frame = 0; frame < 80; frame++) page.animate();
+    assert.ok(page.haloFade > 0.95,
+        `expected the halo to fade back, got ${page.haloFade}`);
+
+    page.gesture = 'OPEN';
+    for (let frame = 0; frame < 80; frame++) page.animate();
+    assert.ok(page.haloFade > 0.1 && page.haloFade < 0.3,
+        `expected the shatter to dim the halo to an ember, got ${page.haloFade}`);
 });
