@@ -24,15 +24,16 @@ assert.ok(match, 'inline script block not found in index.html');
 // --- Browser / library stubs, just enough to run the page script ---
 class StubColor { setHex() { this.r = 0; this.g = 0; this.b = 0; return this; } }
 class StubBufferAttribute {
-    constructor(array) { this.array = array; }
+    constructor(array) { this.array = array; this.updateRange = { offset: 0, count: -1 }; }
     getX(i) { return this.array[i * 3]; }
     getY(i) { return this.array[i * 3 + 1]; }
     getZ(i) { return this.array[i * 3 + 2]; }
     setXYZ(i, x, y, z) { this.array[i * 3] = x; this.array[i * 3 + 1] = y; this.array[i * 3 + 2] = z; }
 }
 class StubBufferGeometry {
-    constructor() { this.attributes = {}; }
+    constructor() { this.attributes = {}; this.drawRange = { start: 0, count: Infinity }; }
     setAttribute(name, attr) { this.attributes[name] = attr; }
+    setDrawRange(start, count) { this.drawRange = { start, count }; }
 }
 class StubPoints {
     constructor() {
@@ -125,7 +126,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; }, get streamCount() { return STREAM_COUNT; }, get streamPositions() { return streamGeometry.attributes.position.array; }, get streamGlow() { return streamGeometry.attributes.glow.array; }, get streamProgress() { return streamProgress; }, get streamFade() { return streamFade; }, get streamSpeed() { return streamSpeed; }, get haloOpacity() { return haloMaterial.opacity; }, get haloScale() { return halo.scale.x; }, get haloFade() { return haloFade; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; }, get streamCount() { return STREAM_COUNT; }, get streamPositions() { return streamGeometry.attributes.position.array; }, get streamGlow() { return streamGeometry.attributes.glow.array; }, get streamProgress() { return streamProgress; }, get streamFade() { return streamFade; }, get streamSpeed() { return streamSpeed; }, get haloOpacity() { return haloMaterial.opacity; }, get haloScale() { return halo.scale.x; }, get haloFade() { return haloFade; }, updateQuality, get qualityStep() { return qualityStep; }, get qualityStepCount() { return QUALITY_STEPS.length; }, get qualityLabel() { return uiQuality.innerText; }, get activeParticleCount() { return activeParticleCount; }, get activeStreamCount() { return activeStreamCount; }, get drawCount() { return geometry.drawRange.count; }, get streamDrawCount() { return streamGeometry.drawRange.count; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -594,11 +595,15 @@ test('ring density peaks in the inner third of the wide band', () => {
     // Band runs 18.75 to 29.25; count ten slices across it.
     const slices = new Array(10).fill(0);
     let radiusTotal = 0;
-    for (let i = 42000; i < 107000; i++) {
+    let ringCount = 0;
+    for (let i = 0; i < 107000; i++) {
         const r = Math.hypot(targets[i * 3], targets[i * 3 + 1], targets[i * 3 + 2]);
+        if (r < 18.6) continue; // globe shell, not ring; order is interleaved
+        ringCount++;
         radiusTotal += r;
         slices[Math.min(9, Math.floor((r - 18.75) / 1.05))]++;
     }
+    assert.equal(ringCount, 65000, 'expected 65,000 ring particles');
     const peak = slices.indexOf(Math.max(...slices));
     assert.ok(peak >= 2 && peak <= 4,
         `expected the density peak near the inner third, slices ${slices}`);
@@ -714,16 +719,25 @@ test('a fist beside a gun hand does not assemble', () => {
 test('ring particles are finer nano dust than the core grains', () => {
     const page = loadPage(1);
     const sizes = page.sizes;
+    const targets = page.targets;
     assert.equal(sizes.length, 107000, 'expected 107,000 particles in total');
-    let coreTotal = 0, ringTotal = 0, ringMax = 0;
+    let coreTotal = 0, ringTotal = 0, ringMax = 0, coreCount = 0, ringCount = 0;
     for (let i = 0; i < sizes.length; i++) {
-        if (i < 42000) {
+        // Core and ring are interleaved for quality thinning, so tell
+        // them apart by target radius: shell near 15, ring past 18.6.
+        const r = Math.hypot(targets[i * 3], targets[i * 3 + 1], targets[i * 3 + 2]);
+        if (r < 18.6) {
             coreTotal += sizes[i];
+            coreCount++;
+            assert.ok(sizes[i] >= 0.155, `core grain below its size range: ${sizes[i]}`);
         } else {
             ringTotal += sizes[i];
+            ringCount++;
             if (sizes[i] > ringMax) ringMax = sizes[i];
         }
     }
+    assert.equal(coreCount, 42000, 'expected 42,000 core particles');
+    assert.equal(ringCount, 65000, 'expected 65,000 ring particles');
     const coreMean = coreTotal / 42000;
     const ringMean = ringTotal / 65000;
     assert.ok(ringMax <= 0.29, `ring grain too coarse for nano dust: ${ringMax}`);
@@ -869,4 +883,139 @@ test('the heart fades the halo away and the shatter dims it', () => {
     for (let frame = 0; frame < 80; frame++) page.animate();
     assert.ok(page.haloFade > 0.1 && page.haloFade < 0.3,
         `expected the shatter to dim the halo to an ember, got ${page.haloFade}`);
+});
+
+test('a thinned prefix keeps the core ring balance and radii', () => {
+    const page = loadPage(1);
+    const targets = page.targets;
+    const fullCoreShare = 42000 / 107000;
+    for (const fraction of [0.7, 0.5, 0.35]) {
+        const prefix = Math.round(107000 * fraction);
+        let shell = 0, ring = 0, shellYTotal = 0;
+        for (let i = 0; i < prefix; i++) {
+            const x = targets[i * 3], y = targets[i * 3 + 1], z = targets[i * 3 + 2];
+            const r = Math.hypot(x, y, z);
+            if (r > 14.85 && r < 15.15) {
+                shell++;
+                shellYTotal += y;
+            } else {
+                ring++;
+                assert.ok(r > 18.6 && r < 29.4, `ring radius out of band in prefix: ${r}`);
+            }
+        }
+        assert.ok(Math.abs(shell / prefix - fullCoreShare) < 0.01,
+            `prefix ${fraction} core share ${shell / prefix} drifted from ${fullCoreShare}`);
+        assert.equal(shell + ring, prefix);
+        // The shell sample spans the whole globe, not just the top cap
+        // the Fibonacci lattice is built from.
+        assert.ok(Math.abs(shellYTotal / shell) < 1,
+            `prefix ${fraction} shell is not centered, mean y ${shellYTotal / shell}`);
+    }
+});
+
+function feedQuality(page, frameSeconds, seconds) {
+    const steps = [];
+    let elapsed = 0;
+    let lastStep = page.qualityStep;
+    let lastChangeAt = 0;
+    const changeGaps = [];
+    while (elapsed < seconds) {
+        page.updateQuality(frameSeconds);
+        elapsed += frameSeconds;
+        if (page.qualityStep !== lastStep) {
+            steps.push(page.qualityStep);
+            changeGaps.push(elapsed - lastChangeAt);
+            lastChangeAt = elapsed;
+            lastStep = page.qualityStep;
+        }
+    }
+    return { steps, changeGaps };
+}
+
+test('steady 60 fps stays at full quality', () => {
+    const page = loadPage(2);
+    const { steps } = feedQuality(page, 1 / 60, 10);
+    assert.deepEqual(steps, [], 'full quality should never step down at 60 fps');
+    assert.equal(page.qualityStep, 0);
+    assert.equal(page.pixelRatio, 2);
+    assert.equal(page.activeParticleCount, 107000);
+    assert.equal(page.drawCount, Infinity, 'draw range untouched at full quality');
+});
+
+test('sustained 25 fps steps down to a stable minimum without oscillating', () => {
+    const page = loadPage(2);
+    const { steps, changeGaps } = feedQuality(page, 1 / 25, 30);
+    assert.equal(page.qualityStep, page.qualityStepCount - 1,
+        'expected the lowest quality step under sustained load');
+    // Every change is a single step down, spaced by the cooldown.
+    assert.deepEqual(steps, steps.map((_, i) => i + 1));
+    for (const gap of changeGaps.slice(1)) {
+        assert.ok(gap >= 2.9, `quality changed again after only ${gap}s`);
+    }
+    assert.equal(page.pixelRatio, 1, 'pixel ratio steps down to 1 first');
+    assert.equal(page.activeParticleCount, Math.round(107000 * 0.35));
+    assert.equal(page.drawCount, page.activeParticleCount);
+    assert.equal(page.activeStreamCount, Math.round(3500 * 0.35));
+    assert.equal(page.streamDrawCount, page.activeStreamCount);
+    assert.equal(page.qualityLabel, 'Minimal');
+    // Stable at the bottom: ten more slow seconds change nothing.
+    const { steps: later } = feedQuality(page, 1 / 25, 10);
+    assert.deepEqual(later, []);
+});
+
+test('pixel ratio steps down before particle count thins', () => {
+    const page = loadPage(2);
+    // Feed slow frames only until the first step down lands.
+    let elapsed = 0;
+    while (page.qualityStep === 0 && elapsed < 10) {
+        page.updateQuality(1 / 25);
+        elapsed += 1 / 25;
+    }
+    assert.equal(page.qualityStep, 1);
+    assert.equal(page.pixelRatio, 1, 'first step drops the pixel ratio to 1');
+    assert.equal(page.activeParticleCount, 107000, 'first step keeps every particle');
+    assert.equal(page.qualityLabel, 'Balanced');
+});
+
+test('recovered frame rate steps back up to full quality', () => {
+    const page = loadPage(2);
+    feedQuality(page, 1 / 25, 20);
+    assert.equal(page.qualityStep, page.qualityStepCount - 1);
+    const { steps, changeGaps } = feedQuality(page, 1 / 60, 45);
+    assert.equal(page.qualityStep, 0, 'expected a return to full quality');
+    // Monotonic single steps up, each after sustained headroom.
+    for (let i = 1; i < steps.length; i++) {
+        assert.equal(steps[i], steps[i - 1] - 1, 'quality must step up one level at a time');
+    }
+    for (const gap of changeGaps.slice(1)) {
+        assert.ok(gap >= 4.9, `stepped up again after only ${gap}s of headroom`);
+    }
+    assert.equal(page.pixelRatio, 2, 'pixel ratio restored at full quality');
+    assert.equal(page.activeParticleCount, 107000);
+    assert.equal(page.qualityLabel, 'Full');
+});
+
+test('brief frame rate dips and tab switch gaps never step quality down', () => {
+    const page = loadPage(2);
+    feedQuality(page, 1 / 60, 3); // warm up at full speed
+    feedQuality(page, 1 / 20, 0.4); // a brief dip, not sustained
+    feedQuality(page, 1 / 60, 3);
+    assert.equal(page.qualityStep, 0, 'a brief dip must not step quality down');
+    for (let n = 0; n < 5; n++) page.updateQuality(5); // tab switch gaps
+    feedQuality(page, 1 / 60, 2);
+    assert.equal(page.qualityStep, 0, 'tab switch gaps must not step quality down');
+});
+
+test('quality does not bounce back up during the cooldown', () => {
+    const page = loadPage(1);
+    let elapsed = 0;
+    while (page.qualityStep === 0 && elapsed < 10) {
+        page.updateQuality(1 / 25);
+        elapsed += 1 / 25;
+    }
+    assert.equal(page.qualityStep, 1);
+    // Two fast seconds right after the step down: inside the cooldown
+    // and short of the sustained headroom a step up requires.
+    feedQuality(page, 1 / 120, 2);
+    assert.equal(page.qualityStep, 1, 'quality bounced back up too eagerly');
 });

@@ -52,6 +52,7 @@
     <div id="ui-layer">
         <h1>Dust Particle System</h1>
         <div class="status-line">System: <span id="sys-status">Initializing...</span></div>
+        <div class="status-line">Quality: <span id="quality-status">Full</span></div>
         <div id="gesture-display">WAITING</div>
 
         <div class="legend">
@@ -97,7 +98,13 @@
 
         const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 107,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
+        // Cap at 2: higher ratios cost fill rate on a 107,000 particle
+        // scene with no visible gain. Fall back to 1 where
+        // devicePixelRatio is missing, so the ratio never becomes NaN.
+        // Auto quality scaling steps down from this starting ratio on
+        // weaker machines.
+        const BASE_PIXEL_RATIO = Math.min(window.devicePixelRatio || 1, 2);
+        renderer.setPixelRatio(BASE_PIXEL_RATIO);
         document.body.appendChild(renderer.domElement);
 
         // --- PARTICLE GEOMETRY ---
@@ -232,6 +239,57 @@
             }
         }
         regenerateScatterTargets();
+
+        // Interleave core and ring particles in proportion, each group
+        // shuffled first. Auto quality scaling thins the scene by
+        // drawing and updating only a prefix of the particle arrays,
+        // so any prefix must be a uniform sample of the whole form:
+        // the same core to ring balance, shell and band radii, and
+        // spatial spread at every quality step, just finer or coarser
+        // dust. Shuffling inside each group matters because the core
+        // is built pole to pole, so an unshuffled core prefix would be
+        // only the top cap of the globe. Every per particle array is
+        // permuted by the same order, so positions, targets, heart
+        // targets, scatter targets, colors, and sizes stay aligned.
+        function shuffledRange(start, count) {
+            const order = new Uint32Array(count);
+            for (let i = 0; i < count; i++) order[i] = start + i;
+            for (let i = count - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const swap = order[i];
+                order[i] = order[j];
+                order[j] = swap;
+            }
+            return order;
+        }
+        const coreOrder = shuffledRange(0, CORE_COUNT);
+        const ringOrder = shuffledRange(CORE_COUNT, PARTICLE_COUNT - CORE_COUNT);
+        const particleOrder = new Uint32Array(PARTICLE_COUNT);
+        let coreTaken = 0;
+        let ringTaken = 0;
+        for (let n = 0; n < PARTICLE_COUNT; n++) {
+            const idealCore = Math.round((n + 1) * CORE_COUNT / PARTICLE_COUNT);
+            if (coreTaken < idealCore) {
+                particleOrder[n] = coreOrder[coreTaken++];
+            } else {
+                particleOrder[n] = ringOrder[ringTaken++];
+            }
+        }
+        function permuteParticles(array, itemSize) {
+            const copy = array.slice();
+            for (let n = 0; n < PARTICLE_COUNT; n++) {
+                const source = particleOrder[n] * itemSize;
+                const dest = n * itemSize;
+                for (let k = 0; k < itemSize; k++) array[dest + k] = copy[source + k];
+            }
+        }
+        permuteParticles(positions, 3);
+        permuteParticles(targets, 3);
+        permuteParticles(colors, 3);
+        permuteParticles(sizes, 1);
+        permuteParticles(heartTargets, 3);
+        permuteParticles(scatterTargets, 3);
+        permuteParticles(scatterRates, 1);
 
         // PointsMaterial gives every particle one size, so the varied
         // grains need a small shader: per particle size with distance
@@ -567,8 +625,99 @@
         });
 
         const uiStatus = document.getElementById('sys-status');
+        const uiQuality = document.getElementById('quality-status');
         const uiGesture = document.getElementById('gesture-display');
         const videoElement = document.getElementById('input_video');
+
+        // --- AUTO QUALITY SCALING ---
+        // Weaker machines step down in stages so the scene stays
+        // smooth: first the pixel ratio drops to 1, then the drawn
+        // particle count thins to 70, 50, and 35 percent, the stream
+        // thinning in proportion. Because core and ring particles are
+        // interleaved, a thinned prefix keeps the same globe, ring
+        // balance, scatter, and heart, just coarser dust. Frame rate
+        // is a rolling average; a step down needs a sustained drop
+        // below 45 fps, a step back up needs sustained headroom above
+        // 57 fps, and a cooldown after every change keeps the level
+        // from oscillating. Startup frames and tab switch gaps are
+        // ignored, so neither can trigger a step.
+        const QUALITY_STEPS = [{ label: 'Full', pixelRatio: BASE_PIXEL_RATIO, fraction: 1 }];
+        if (BASE_PIXEL_RATIO > 1) {
+            QUALITY_STEPS.push({ label: 'Balanced', pixelRatio: 1, fraction: 1 });
+        }
+        QUALITY_STEPS.push({ label: 'Light', pixelRatio: 1, fraction: 0.7 });
+        QUALITY_STEPS.push({ label: 'Lighter', pixelRatio: 1, fraction: 0.5 });
+        QUALITY_STEPS.push({ label: 'Minimal', pixelRatio: 1, fraction: 0.35 });
+        const QUALITY_WARMUP_SECONDS = 1.5;
+        const QUALITY_DOWN_FPS = 45;
+        const QUALITY_UP_FPS = 57;
+        const QUALITY_DOWN_SECONDS = 1.25;
+        const QUALITY_UP_SECONDS = 5;
+        const QUALITY_COOLDOWN_SECONDS = 3;
+        const QUALITY_MAX_SAMPLE = 0.25; // Longer gaps are tab switches, not frame rate
+        let qualityStep = 0;
+        let activeParticleCount = PARTICLE_COUNT;
+        let activeStreamCount = STREAM_COUNT;
+        let frameTimeAverage = 1 / 60;
+        let qualityElapsed = 0;
+        let qualityCooldown = 0;
+        let lowFpsTime = 0;
+        let highFpsTime = 0;
+
+        function applyQuality(step) {
+            qualityStep = step;
+            const quality = QUALITY_STEPS[step];
+            renderer.setPixelRatio(quality.pixelRatio);
+            const scale = (renderer.domElement.height
+                || window.innerHeight * quality.pixelRatio) * 0.5;
+            material.uniforms.uScale.value = scale;
+            streamMaterial.uniforms.uScale.value = scale;
+            activeParticleCount = Math.round(PARTICLE_COUNT * quality.fraction);
+            activeStreamCount = Math.round(STREAM_COUNT * quality.fraction);
+            geometry.setDrawRange(0, activeParticleCount);
+            streamGeometry.setDrawRange(0, activeStreamCount);
+            const posRange = geometry.attributes.position.updateRange;
+            if (posRange) posRange.count = activeParticleCount * 3;
+            const streamPosRange = streamGeometry.attributes.position.updateRange;
+            if (streamPosRange) streamPosRange.count = activeStreamCount * 3;
+            const streamGlowRange = streamGeometry.attributes.glow.updateRange;
+            if (streamGlowRange) streamGlowRange.count = activeStreamCount;
+            uiQuality.innerText = quality.label;
+        }
+
+        function updateQuality(rawDelta) {
+            if (!Number.isFinite(rawDelta) || rawDelta <= 0
+                || rawDelta > QUALITY_MAX_SAMPLE) return;
+            qualityElapsed += rawDelta;
+            if (qualityCooldown > 0) qualityCooldown -= rawDelta;
+            const weight = 1 - Math.exp(-rawDelta / 0.5);
+            frameTimeAverage += (rawDelta - frameTimeAverage) * weight;
+            if (qualityElapsed < QUALITY_WARMUP_SECONDS) return;
+            const fps = 1 / frameTimeAverage;
+            if (fps < QUALITY_DOWN_FPS) {
+                lowFpsTime += rawDelta;
+                highFpsTime = 0;
+            } else if (fps > QUALITY_UP_FPS) {
+                highFpsTime += rawDelta;
+                lowFpsTime = 0;
+            } else {
+                lowFpsTime = 0;
+                highFpsTime = 0;
+            }
+            if (qualityCooldown > 0) return;
+            if (lowFpsTime >= QUALITY_DOWN_SECONDS
+                && qualityStep < QUALITY_STEPS.length - 1) {
+                applyQuality(qualityStep + 1);
+                lowFpsTime = 0;
+                highFpsTime = 0;
+                qualityCooldown = QUALITY_COOLDOWN_SECONDS;
+            } else if (highFpsTime >= QUALITY_UP_SECONDS && qualityStep > 0) {
+                applyQuality(qualityStep - 1);
+                lowFpsTime = 0;
+                highFpsTime = 0;
+                qualityCooldown = QUALITY_COOLDOWN_SECONDS;
+            }
+        }
 
         // Gesture Detection Helpers
         function getDistance(p1, p2) {
@@ -808,8 +957,10 @@
             // overshoots every target many times over, the depth smoothing
             // jumps past its target, and one shatter step teleports every
             // particle to the scatter bound.
-            const delta = Math.min(clock.getDelta(), MAX_FRAME_DELTA);
+            const rawDelta = clock.getDelta();
+            const delta = Math.min(rawDelta, MAX_FRAME_DELTA);
             const time = clock.getElapsedTime();
+            updateQuality(rawDelta);
 
             // 1. Update Particle Physics
             const posAttr = geometry.attributes.position;
@@ -829,7 +980,10 @@
             // We move the particle system container smoothly
             particleSystem.position.z += (targetZ - particleSystem.position.z) * 2 * delta;
 
-            for (let i = 0; i < PARTICLE_COUNT; i++) {
+            // Only the active prefix is simulated and drawn; the
+            // interleaved order keeps it a uniform sample of the
+            // whole form at every quality step.
+            for (let i = 0; i < activeParticleCount; i++) {
                 const px = posAttr.getX(i);
                 const py = posAttr.getY(i);
                 const pz = posAttr.getZ(i);
