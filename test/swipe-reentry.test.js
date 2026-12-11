@@ -113,7 +113,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; }, get streamCount() { return STREAM_COUNT; }, get streamPositions() { return streamGeometry.attributes.position.array; }, get streamGlow() { return streamGeometry.attributes.glow.array; }, get streamProgress() { return streamProgress; }, get streamFade() { return streamFade; }, get streamSpeed() { return streamSpeed; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -696,4 +696,100 @@ test('ring particles are finer nano dust than the core grains', () => {
     assert.ok(ringMax <= 0.24, `ring grain too coarse for nano dust: ${ringMax}`);
     assert.ok(ringMean < coreMean * 0.75,
         `expected the ring finer than the core, ring mean ${ringMean} core mean ${coreMean}`);
+});
+
+test('the accretion stream spans spawn shell to core surface', () => {
+    const page = loadPage(1);
+    assert.equal(page.streamCount, 3500, 'expected about 3,500 stream grains');
+    const pos = page.streamPositions;
+    assert.equal(pos.length, 3500 * 3);
+    let far = 0, near = 0, outerX = 0, outerY = 0, outer = 0;
+    for (let i = 0; i < page.streamCount; i++) {
+        const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+        const r = Math.hypot(x, y, z);
+        assert.ok(Number.isFinite(r), `stream grain ${i} has no finite radius`);
+        assert.ok(r >= 14.5 && r <= 75.5,
+            `stream grain ${i} radius ${r} outside the spawn shell to surface band`);
+        if (r > 45) { far++; outerX += x; outerY += y; outer++; }
+        if (r < 20) near++;
+    }
+    // Phases start spread over the whole journey: grains far out on
+    // the spawn shell and grains already merging into the core.
+    assert.ok(far > 300, `expected many grains still far out, got ${far}`);
+    assert.ok(near > 100, `expected grains already near the core, got ${near}`);
+    // The inflow is biased toward the upper right, like the hero.
+    assert.ok(outerX / outer > 3, `expected outer stream biased right, mean x ${outerX / outer}`);
+    assert.ok(outerY / outer > 3, `expected outer stream biased up, mean y ${outerY / outer}`);
+});
+
+test('stream grains brighten as they near the core', () => {
+    const page = loadPage(1);
+    const pos = page.streamPositions;
+    const glow = page.streamGlow;
+    let nearGlow = 0, nearCount = 0, farGlow = 0, farCount = 0;
+    for (let i = 0; i < page.streamCount; i++) {
+        const r = Math.hypot(pos[i*3], pos[i*3+1], pos[i*3+2]);
+        assert.ok(glow[i] >= 0 && glow[i] <= 1.6, `glow ${glow[i]} out of range`);
+        if (r < 18) { nearGlow += glow[i]; nearCount++; }
+        if (r > 50) { farGlow += glow[i]; farCount++; }
+    }
+    assert.ok(nearCount > 50 && farCount > 50, 'need grains at both ends to compare');
+    assert.ok(nearGlow / nearCount > farGlow / farCount + 0.3,
+        `expected near-core glow ${nearGlow / nearCount} well above far glow ${farGlow / farCount}`);
+});
+
+test('the stream cycles for a simulated minute without breaking', () => {
+    const page = loadPage(1);
+    page.gesture = 'NONE';
+    StubClock.delta = 0.05; // Longest frame the page accepts
+    const before = Float32Array.from(page.streamProgress);
+    let respawns = 0;
+    let prev = Float32Array.from(page.streamProgress);
+    for (let frame = 0; frame < 1200; frame++) { // 60 simulated seconds
+        page.animate();
+        const progress = page.streamProgress;
+        for (let i = 0; i < page.streamCount; i++) {
+            if (progress[i] < prev[i]) respawns++;
+        }
+        prev = Float32Array.from(progress);
+    }
+    StubClock.delta = 1 / 60;
+    assert.ok(respawns > page.streamCount,
+        `expected every grain to respawn within a minute, saw ${respawns} respawns`);
+    const pos = page.streamPositions;
+    for (let i = 0; i < page.streamCount; i++) {
+        const r = Math.hypot(pos[i*3], pos[i*3+1], pos[i*3+2]);
+        assert.ok(Number.isFinite(r) && r >= 14.5 && r <= 75.5,
+            `stream grain ${i} radius ${r} escaped its band after a minute`);
+        assert.ok(page.streamProgress[i] >= 0 && page.streamProgress[i] < 1,
+            `stream grain ${i} progress ${page.streamProgress[i]} out of range`);
+    }
+    assert.ok(before.some((p, i) => p !== page.streamProgress[i]),
+        'expected stream phases to advance');
+});
+
+test('a fist pulls the stream in faster and the shatter fades it out', () => {
+    const page = loadPage(1);
+    StubClock.delta = 1 / 60;
+    page.gesture = 'FIST';
+    for (let frame = 0; frame < 120; frame++) page.animate();
+    assert.ok(page.streamSpeed > 2.2,
+        `expected fist to speed the inflow, got ${page.streamSpeed}`);
+    assert.ok(page.streamFade > 0.95, 'stream should stay visible while assembling');
+
+    page.gesture = 'OPEN';
+    for (let frame = 0; frame < 120; frame++) page.animate();
+    assert.ok(page.streamFade < 0.05,
+        `expected the shatter to fade the stream out, got ${page.streamFade}`);
+    assert.ok(page.streamSpeed < 1.2, 'inflow speed should settle back after the fist');
+
+    page.gesture = 'NONE';
+    for (let frame = 0; frame < 240; frame++) page.animate();
+    assert.ok(page.streamFade > 0.95,
+        `expected the stream to fade back in, got ${page.streamFade}`);
+
+    page.gesture = 'HEART';
+    for (let frame = 0; frame < 120; frame++) page.animate();
+    assert.ok(page.streamFade < 0.05,
+        `expected the heart to fade the stream away, got ${page.streamFade}`);
 });

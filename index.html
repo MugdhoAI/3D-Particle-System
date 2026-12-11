@@ -82,6 +82,9 @@
         const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
         const SCATTER_MIN_RADIUS = 16; // Closest a shattered particle settles to the center
         const SCATTER_MAX_RADIUS = 62; // Farthest scatter target, still inside the frame
+        const STREAM_COUNT = 3500; // Accretion stream grains feeding the core
+        const STREAM_SPAWN_MIN = 45; // Closest shell stream dust spawns on
+        const STREAM_SPAWN_MAX = 75; // Farthest shell stream dust spawns on
         const COLORS = [0xC2B280, 0xD4AF37, 0xEEDC82]; // Ochre, Gold, Sandy
         
         // --- THREE.JS SETUP ---
@@ -270,6 +273,180 @@
         // globe turns inside it instead of tumbling end over end.
         const SPIN_AXIS = new THREE.Vector3(-cosTilt * sinSlope, cosTilt * cosSlope, sinTilt);
         let spinAngle = 0;
+
+        // --- ACCRETION STREAM ---
+        // Gold dust streaming in from the dark and merging into the
+        // core, like the hero banner. Each grain spawns on a shell
+        // well outside the globe, biased toward the upper right
+        // inflow, spirals in around the globe axis accelerating and
+        // brightening as it nears the surface, flashes as it is
+        // absorbed, then respawns. Phases start spread over the
+        // whole journey, so the rain never pulses.
+        const streamGeometry = new THREE.BufferGeometry();
+        const streamPositions = new Float32Array(STREAM_COUNT * 3);
+        const streamColors = new Float32Array(STREAM_COUNT * 3);
+        const streamSizes = new Float32Array(STREAM_COUNT);
+        const streamGlow = new Float32Array(STREAM_COUNT);
+        const streamSpawnRadius = new Float32Array(STREAM_COUNT);
+        const streamPhi = new Float32Array(STREAM_COUNT); // Polar angle from the globe axis
+        const streamTheta = new Float32Array(STREAM_COUNT); // Azimuth around the globe axis
+        const streamProgress = new Float32Array(STREAM_COUNT); // 0 at spawn, 1 at absorption
+        const streamRate = new Float32Array(STREAM_COUNT); // Journey progress per second
+        const streamSwirl = new Float32Array(STREAM_COUNT);
+
+        // Orthonormal frame around the globe axis, plain numbers so
+        // the per frame update allocates nothing.
+        const axisX = SPIN_AXIS.x, axisY = SPIN_AXIS.y, axisZ = SPIN_AXIS.z;
+        let uX = axisY, uY = -axisX, uZ = 0;
+        const uLen = Math.hypot(uX, uY, uZ);
+        uX /= uLen; uY /= uLen; uZ /= uLen;
+        const vX = axisY * uZ - axisZ * uY;
+        const vY = axisZ * uX - axisX * uZ;
+        const vZ = axisX * uY - axisY * uX;
+
+        function respawnStreamParticle(i, initial) {
+            streamSpawnRadius[i] = STREAM_SPAWN_MIN
+                + (STREAM_SPAWN_MAX - STREAM_SPAWN_MIN) * Math.pow(Math.random(), 0.85);
+            // Spawn direction biased toward the upper right inflow of
+            // the hero, with enough spread to look natural.
+            let rx = Math.random() * 2 - 1;
+            let ry = Math.random() * 2 - 1;
+            let rz = Math.random() * 2 - 1;
+            const rLen = Math.hypot(rx, ry, rz) || 1;
+            rx /= rLen; ry /= rLen; rz /= rLen;
+            let dx = 0.72 * 1.15 + rx;
+            let dy = 0.62 * 1.15 + ry;
+            let dz = 0.30 * 1.15 + rz;
+            const dLen = Math.hypot(dx, dy, dz) || 1;
+            dx /= dLen; dy /= dLen; dz /= dLen;
+            const cosPhi = Math.max(-1, Math.min(1, dx * axisX + dy * axisY + dz * axisZ));
+            streamPhi[i] = Math.acos(cosPhi);
+            streamTheta[i] = Math.atan2(
+                dx * vX + dy * vY + dz * vZ,
+                dx * uX + dy * uY + dz * uZ
+            );
+            streamRate[i] = 1 / (5.5 + Math.random() * 5); // 5.5 to 10.5 second journeys
+            streamSwirl[i] = 0.45 + Math.random() * 0.5;
+            streamProgress[i] = initial ? Math.random() : 0;
+        }
+
+        function placeStreamParticle(i) {
+            const progress = streamProgress[i];
+            // Ease in hard, so grains drift far out and rush the last
+            // stretch into the surface.
+            const r = streamSpawnRadius[i]
+                + (GLOBE_RADIUS + 0.2 - streamSpawnRadius[i]) * Math.pow(progress, 1.7);
+            const sinPhi = Math.sin(streamPhi[i]);
+            const radial = r * sinPhi;
+            const axial = r * Math.cos(streamPhi[i]);
+            const cosTheta = Math.cos(streamTheta[i]);
+            const sinTheta = Math.sin(streamTheta[i]);
+            streamPositions[i*3] = axisX * axial + (uX * cosTheta + vX * sinTheta) * radial;
+            streamPositions[i*3+1] = axisY * axial + (uY * cosTheta + vY * sinTheta) * radial;
+            streamPositions[i*3+2] = axisZ * axial + (uZ * cosTheta + vZ * sinTheta) * radial;
+            // Dim at spawn, brightening toward the core, with a short
+            // flash as the grain is absorbed.
+            const fadeIn = Math.min(1, progress / 0.07);
+            let glow = 0.22 + 0.78 * Math.pow(progress, 2.2);
+            if (progress > 0.955) glow += (progress - 0.955) / 0.045 * 0.55;
+            streamGlow[i] = fadeIn * glow;
+            return r;
+        }
+
+        for (let i = 0; i < STREAM_COUNT; i++) {
+            respawnStreamParticle(i, true);
+            placeStreamParticle(i);
+            const roll = Math.random();
+            const hex = roll < 0.06 ? 0xFFAA00
+                : roll < 0.26 ? COLORS[0]
+                : roll < 0.64 ? COLORS[1]
+                : COLORS[2];
+            colorObj.setHex(hex);
+            const brightness = 0.5 + Math.random() * 0.65;
+            streamColors[i*3] = colorObj.r * brightness;
+            streamColors[i*3+1] = colorObj.g * brightness;
+            streamColors[i*3+2] = colorObj.b * brightness;
+            const grain = Math.random();
+            streamSizes[i] = 0.08 + grain * grain * 0.26;
+        }
+
+        streamGeometry.setAttribute('position', new THREE.BufferAttribute(streamPositions, 3));
+        streamGeometry.setAttribute('color', new THREE.BufferAttribute(streamColors, 3));
+        streamGeometry.setAttribute('size', new THREE.BufferAttribute(streamSizes, 1));
+        streamGeometry.setAttribute('glow', new THREE.BufferAttribute(streamGlow, 1));
+
+        const streamMaterial = new THREE.ShaderMaterial({
+            uniforms: {
+                uScale: { value: renderer.domElement.height * 0.5 },
+                uOpacity: { value: 0.8 },
+                uFade: { value: 1 }
+            },
+            vertexShader: `
+                attribute float size;
+                attribute float glow;
+                varying vec3 vColor;
+                varying float vDepth;
+                varying float vGlow;
+                uniform float uScale;
+                void main() {
+                    vColor = color;
+                    vGlow = glow;
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    vDepth = -mvPosition.z;
+                    gl_PointSize = size * (0.75 + 0.6 * glow) * uScale / vDepth;
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vDepth;
+                varying float vGlow;
+                uniform float uOpacity;
+                uniform float uFade;
+                void main() {
+                    float d = length(gl_PointCoord - vec2(0.5));
+                    float alpha = smoothstep(0.5, 0.05, d) * uOpacity * uFade
+                        * (0.35 + 0.65 * min(vGlow, 1.0));
+                    float fog = 0.42 + 0.58 * exp(-0.000055 * vDepth * vDepth);
+                    gl_FragColor = vec4(vColor * (0.35 + 0.9 * vGlow) * fog, alpha);
+                }
+            `,
+            vertexColors: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            transparent: true
+        });
+
+        const streamSystem = new THREE.Points(streamGeometry, streamMaterial);
+        scene.add(streamSystem);
+
+        // Stream state driven by the gesture: a fist pulls matter in
+        // faster, the shatter and the heart fade the stream away.
+        let streamFade = 1;
+        let streamSpeed = 1;
+        function updateStream(delta) {
+            const fadeTarget = (CURRENT_GESTURE === "OPEN" || CURRENT_GESTURE === "HEART") ? 0 : 1;
+            const fadeRate = fadeTarget < streamFade ? 3.2 : 1.6; // Out fast, back in gentle
+            streamFade += (fadeTarget - streamFade) * Math.min(1, fadeRate * delta);
+            const speedTarget = CURRENT_GESTURE === "FIST" ? 2.6 : 1;
+            streamSpeed += (speedTarget - streamSpeed) * Math.min(1, 2.5 * delta);
+            streamMaterial.uniforms.uFade.value = streamFade;
+
+            for (let i = 0; i < STREAM_COUNT; i++) {
+                streamProgress[i] += delta * streamRate[i] * streamSpeed;
+                if (streamProgress[i] >= 1) respawnStreamParticle(i, false);
+                const r = placeStreamParticle(i);
+                // Swirl quickens as the grain falls in, like angular
+                // momentum tightening the spiral.
+                streamTheta[i] += delta * streamSwirl[i] * (GLOBE_RADIUS / r) * streamSpeed;
+            }
+            streamGeometry.attributes.position.needsUpdate = true;
+            streamGeometry.attributes.glow.needsUpdate = true;
+
+            // Ride with the globe: same spin, same depth.
+            streamSystem.position.z = particleSystem.position.z;
+            streamSystem.quaternion.setFromAxisAngle(SPIN_AXIS, spinAngle);
+        }
 
         // --- INTERACTION LOGIC ---
         let CURRENT_GESTURE = "NONE"; // NONE, FIST, OPEN, GUN, SWIPE, HEART
@@ -670,6 +847,9 @@
             spinAngle += rotationVelocity;
             particleSystem.quaternion.setFromAxisAngle(SPIN_AXIS, spinAngle);
 
+            // Accretion stream rides the same spin and depth
+            updateStream(delta);
+
             // 3. Render
             renderer.render(scene, camera);
         }
@@ -680,6 +860,7 @@
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
             material.uniforms.uScale.value = renderer.domElement.height * 0.5;
+            streamMaterial.uniforms.uScale.value = renderer.domElement.height * 0.5;
         });
 
         animate();
