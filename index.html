@@ -167,10 +167,12 @@
             targets[i*3+1] = y;
             targets[i*3+2] = z;
 
-            // Start randomly scattered (waiting for assembly)
-            positions[i*3] = (Math.random() - 0.5) * 200;
-            positions[i*3+1] = (Math.random() - 0.5) * 200;
-            positions[i*3+2] = (Math.random() - 0.5) * 200;
+            // Start as the assembled globe, slightly expanded, so the
+            // first impression is the perfect base form easing into
+            // place, never scattered dust waiting for a gesture.
+            positions[i*3] = x * 1.35;
+            positions[i*3+1] = y * 1.35;
+            positions[i*3+2] = z * 1.35;
 
             // Colors
             const hex = COLORS[Math.floor(Math.random() * COLORS.length)];
@@ -544,14 +546,17 @@
                         pz + (tz - pz) * speed
                     );
                 } else {
-                    // IDLE / GUN / SWIPE: Float gently near target
-                    // Add subtle noise/drift
+                    // IDLE / GUN / SWIPE: Float gently near target. The
+                    // drift offsets the target itself, so it stays a
+                    // bounded shimmer around the shell. Adding it to the
+                    // position each frame instead would let it accumulate
+                    // against the weak idle pull and fuzz the silhouette.
                     const driftX = Math.sin(time + i) * 0.05;
                     const driftY = Math.cos(time + i * 0.5) * 0.05;
-                    
+
                     posAttr.setXYZ(i,
-                        px + (tx - px) * speed * 0.5 + driftX,
-                        py + (ty - py) * speed * 0.5 + driftY,
+                        px + (tx + driftX - px) * speed * 0.5,
+                        py + (ty + driftY - py) * speed * 0.5,
                         pz + (tz - pz) * speed * 0.5
                     );
                 }
