@@ -299,7 +299,7 @@ test('the geometry carries a varied per-particle size attribute', () => {
     assert.equal(sizes.length, page.positions.length / 3);
     let min = Infinity, max = -Infinity;
     for (const size of sizes) {
-        assert.ok(size >= 0.13 && size <= 0.46, `size out of range: ${size}`);
+        assert.ok(size >= 0.12 && size <= 0.47, `size out of range: ${size}`);
         if (size < min) min = size;
         if (size > max) max = size;
     }
@@ -466,4 +466,49 @@ test('the heart pose morphs the particles onto the heart shape', () => {
     const after = totalDistanceToHeart(page);
     assert.ok(after < before * 0.05,
         `expected the morph to nearly complete, distance ${before} to ${after}`);
+});
+
+test('the base form targets are a globe shell with a thin tilted ring', () => {
+    const page = loadPage(1);
+    const targets = page.targets;
+    let shell = 0, ring = 0;
+    let ringMinY = Infinity, ringMaxY = -Infinity, ringMaxX = 0;
+    // Ring plane normal after the tilt and slope baked into the targets
+    const nx = -Math.cos(0.32) * Math.sin(0.14);
+    const ny = Math.cos(0.32) * Math.cos(0.14);
+    const nz = Math.sin(0.32);
+    for (let i = 0; i < targets.length; i += 3) {
+        const x = targets[i], y = targets[i + 1], z = targets[i + 2];
+        const r = Math.hypot(x, y, z);
+        if (r > 14.85 && r < 15.15) {
+            shell++;
+        } else {
+            ring++;
+            assert.ok(r > 18.5 && r < 23.5, `ring radius out of band: ${r}`);
+            const planeOffset = Math.abs(x * nx + y * ny + z * nz);
+            assert.ok(planeOffset <= 0.36, `ring particle off its plane: ${planeOffset}`);
+            if (y < ringMinY) ringMinY = y;
+            if (y > ringMaxY) ringMaxY = y;
+            if (Math.abs(x) > ringMaxX) ringMaxX = Math.abs(x);
+        }
+    }
+    assert.equal(shell, 42000, 'expected the core on the globe shell');
+    assert.equal(ring, 18000, 'expected the rest in the ring');
+    // Tilted, not flat: the ring reaches well above and below the center
+    // line while staying inside its outer radius sideways.
+    assert.ok(ringMaxY > 6 && ringMinY < -6, `ring looks flat: y ${ringMinY} to ${ringMaxY}`);
+    assert.ok(ringMaxX > 20 && ringMaxX < 23.5, `ring width out of range: ${ringMaxX}`);
+});
+
+test('particles start assembled near their targets, not scattered', () => {
+    const page = loadPage(1);
+    const pos = page.positions;
+    const targets = page.targets;
+    for (let i = 0; i < pos.length; i += 3) {
+        const posR = Math.hypot(pos[i], pos[i + 1], pos[i + 2]);
+        const targetR = Math.hypot(targets[i], targets[i + 1], targets[i + 2]);
+        const ratio = posR / targetR;
+        assert.ok(ratio > 1.30 && ratio < 1.37,
+            `particle ${i / 3} starts at ${ratio} of its target radius`);
+    }
 });

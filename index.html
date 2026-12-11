@@ -128,9 +128,9 @@
                 const ringIndex = i - CORE_COUNT;
                 const theta = GOLDEN_ANGLE * ringIndex;
                 const spread = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-                const r = RING_RADIUS + spread * 2.2;
+                const r = RING_RADIUS + spread * 1.8;
                 const flatX = Math.cos(theta) * r;
-                const flatY = (Math.random() + Math.random() - 1) * 0.35;
+                const flatY = (Math.random() + Math.random() - 1) * 0.3;
                 const flatZ = Math.sin(theta) * r;
                 // Tip the ring plane toward the viewer, then slope its
                 // long axis up to the right, like the hero banner.
@@ -203,7 +203,7 @@
         const material = new THREE.ShaderMaterial({
             uniforms: {
                 uScale: { value: renderer.domElement.height * 0.5 },
-                uOpacity: { value: 0.85 }
+                uOpacity: { value: 0.65 }
             },
             vertexShader: `
                 attribute float size;
