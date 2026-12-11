@@ -79,7 +79,8 @@
         const RING_TILT = 0.32; // Radians the ring plane tips toward the viewer
         const RING_SLOPE = 0.14; // Radians the ring's long axis rises to the right
         const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-        const MAX_SCATTER_RADIUS = 120; // Shattered particles stay within this radius
+        const SCATTER_MIN_RADIUS = 16; // Closest a shattered particle settles to the center
+        const SCATTER_MAX_RADIUS = 62; // Farthest scatter target, still inside the frame
         const COLORS = [0xC2B280, 0xD4AF37, 0xEEDC82]; // Ochre, Gold, Sandy
         
         // --- THREE.JS SETUP ---
@@ -196,6 +197,29 @@
         }
         geometry.setAttribute('heartTarget', new THREE.BufferAttribute(heartTargets, 3));
 
+        // Scatter targets for the open hand shatter. Each particle gets
+        // a random point in a wide ellipsoid, squashed vertically and
+        // in depth so the dust fills the screen instead of flying past
+        // it, and a random ease rate so the explosion settles unevenly
+        // like drifting dust. Regenerated on every shatter entry, so
+        // repeated open hands never scatter the same way twice.
+        const scatterTargets = new Float32Array(PARTICLE_COUNT * 3);
+        const scatterRates = new Float32Array(PARTICLE_COUNT);
+        function regenerateScatterTargets() {
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const u = Math.random() * 2 - 1;
+                const theta = Math.random() * 2 * Math.PI;
+                const ring = Math.sqrt(Math.max(0, 1 - u * u));
+                const r = SCATTER_MIN_RADIUS
+                    + (SCATTER_MAX_RADIUS - SCATTER_MIN_RADIUS) * Math.pow(Math.random(), 0.7);
+                scatterTargets[i*3] = Math.cos(theta) * ring * r;
+                scatterTargets[i*3+1] = u * r * 0.62;
+                scatterTargets[i*3+2] = Math.sin(theta) * ring * r * 0.55;
+                scatterRates[i] = 1.7 + Math.random() * 1.8;
+            }
+        }
+        regenerateScatterTargets();
+
         // PointsMaterial gives every particle one size, so the varied
         // grains need a small shader: per particle size with distance
         // attenuation, a soft round falloff, and depth dimming so the
@@ -225,7 +249,7 @@
                 void main() {
                     float d = length(gl_PointCoord - vec2(0.5));
                     float alpha = smoothstep(0.5, 0.05, d) * uOpacity;
-                    float fog = exp(-0.000196 * vDepth * vDepth);
+                    float fog = 0.42 + 0.58 * exp(-0.000055 * vDepth * vDepth);
                     gl_FragColor = vec4(vColor * fog, alpha);
                 }
             `,
@@ -246,6 +270,28 @@
 
         // --- INTERACTION LOGIC ---
         let CURRENT_GESTURE = "NONE"; // NONE, FIST, OPEN, GUN, SWIPE, HEART
+        // A held OPEN or FIST survives this many weak frames (SWIPE or
+        // no hand) before letting go, about a third of a second at
+        // webcam frame rates. One bent finger used to flip an open
+        // hand to SWIPE, whose idle pull dragged the scatter back
+        // into the core. Strong gestures still switch instantly.
+        const GESTURE_HOLD_FRAMES = 10;
+        let weakGestureFrames = 0;
+        let lastPhysicsGesture = "NONE";
+        function updateGesture(rawGesture) {
+            if (rawGesture === CURRENT_GESTURE) {
+                weakGestureFrames = 0;
+                return;
+            }
+            const held = CURRENT_GESTURE === "OPEN" || CURRENT_GESTURE === "FIST";
+            const weak = rawGesture === "SWIPE" || rawGesture === "NONE";
+            if (held && weak) {
+                weakGestureFrames++;
+                if (weakGestureFrames < GESTURE_HOLD_FRAMES) return;
+            }
+            weakGestureFrames = 0;
+            CURRENT_GESTURE = rawGesture;
+        }
         let rotationVelocity = 0.001;
         const MAX_FRAME_DELTA = 0.05; // Seconds. Longer frames (tab switch, slow device) are treated as this long
         const ROTATION_FRICTION = 0.95; // Fraction of swipe velocity kept per 1/60s frame
@@ -325,7 +371,7 @@
             if (foldedCount >= 3) {
                 return "FIST";
             }
-            if (foldedCount === 0) {
+            if (foldedCount <= 1) {
                 return "OPEN";
             }
             return "SWIPE";
@@ -386,6 +432,7 @@
             // own pose should assemble, shatter, or spin the view.
             if (results.multiHandLandmarks && results.multiHandLandmarks.length > 1 && analyzeHeartPose(results.multiHandLandmarks)) {
                 CURRENT_GESTURE = "HEART";
+                weakGestureFrames = 0;
                 uiGesture.innerText = "HEART";
                 handWasPresent = false; // A two-hand pose is not a swipe
                 targetZ = 0;
@@ -395,8 +442,8 @@
             if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
                 const landmarks = results.multiHandLandmarks[0];
                 const gesture = analyzeGesture(landmarks);
-                CURRENT_GESTURE = gesture;
-                uiGesture.innerText = gesture;
+                updateGesture(gesture);
+                uiGesture.innerText = CURRENT_GESTURE;
 
                 // --- X-AXIS SWIPE LOGIC ---
                 const currentX = landmarks[0].x;
@@ -442,11 +489,12 @@
 
             } else {
                 handWasPresent = false;
-                // No hand, no gesture: stop assembling, shattering, or
-                // holding a depth target from the last seen pose.
-                CURRENT_GESTURE = "NONE";
+                // No hand: drop the depth target at once, and let a
+                // held OPEN or FIST expire through the same weak frame
+                // count as a misread pose instead of snapping off.
+                updateGesture("NONE");
                 targetZ = 0;
-                uiGesture.innerText = "WAITING...";
+                uiGesture.innerText = CURRENT_GESTURE === "NONE" ? "WAITING..." : CURRENT_GESTURE;
                 uiStatus.innerText = "No Hand Detected";
                 uiStatus.style.color = "#ffaa00";
             }
@@ -503,6 +551,13 @@
 
             const speed = 4.0 * delta; // Assembly speed
 
+            // Entering the shatter reshuffles where every particle is
+            // headed, so each open hand explodes differently.
+            if (CURRENT_GESTURE === "OPEN" && lastPhysicsGesture !== "OPEN") {
+                regenerateScatterTargets();
+            }
+            lastPhysicsGesture = CURRENT_GESTURE;
+
             // Gun Interaction Smoothing (Camera/Group Z position)
             // We move the particle system container smoothly
             particleSystem.position.z += (targetZ - particleSystem.position.z) * 2 * delta;
@@ -526,39 +581,20 @@
                         pz + (heartAttr.getZ(i) - pz) * speed
                     );
                 } else if (CURRENT_GESTURE === "OPEN") {
-                    // SHATTER: Explode outward from center
-                    // Calculate vector from center
-                    const dist = Math.sqrt(px*px + py*py + pz*pz) + 0.1;
-                    let dirX = px / dist;
-                    let dirY = py / dist;
-                    let dirZ = pz / dist;
-
-                    // A particle sitting exactly at the center has no
-                    // direction to explode along, so it never moves. Give
-                    // it a fixed spread direction from its index instead.
-                    if (dist === 0.1) {
-                        const angle = i * 2.399963; // golden angle
-                        dirX = Math.cos(angle);
-                        dirY = Math.sin(angle);
-                        dirZ = Math.sin(angle * 0.7);
-                        const len = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
-                        dirX /= len; dirY /= len; dirZ /= len;
-                    }
-
-                    // Add velocity
-                    let nx = px + dirX * 40 * delta;
-                    let ny = py + dirY * 40 * delta;
-                    let nz = pz + dirZ * 40 * delta;
-
-                    // Keep shattered particles in view. Without a bound they
-                    // drift thousands of units out and never come back.
-                    const nDist = Math.sqrt(nx*nx + ny*ny + nz*nz);
-                    if (nDist > MAX_SCATTER_RADIUS) {
-                        const k = MAX_SCATTER_RADIUS / nDist;
-                        nx *= k; ny *= k; nz *= k;
-                    }
-
-                    posAttr.setXYZ(i, nx, ny, nz);
+                    // SHATTER: ease out to this particle's scatter
+                    // target across the screen, with a slow turbulence
+                    // drift so the settled dust keeps breathing. The
+                    // per particle rate makes the explosion burst fast
+                    // and settle unevenly instead of morphing rigidly.
+                    const ease = Math.min(1, scatterRates[i] * delta);
+                    const driftX = Math.sin(time * 1.3 + i) * 0.35;
+                    const driftY = Math.cos(time * 1.1 + i * 0.7) * 0.35;
+                    const driftZ = Math.sin(time * 0.9 + i * 0.3) * 0.35;
+                    posAttr.setXYZ(i,
+                        px + (scatterTargets[i*3] + driftX - px) * ease,
+                        py + (scatterTargets[i*3+1] + driftY - py) * ease,
+                        pz + (scatterTargets[i*3+2] + driftZ - pz) * ease
+                    );
 
                 } else if (CURRENT_GESTURE === "FIST") {
                     // ASSEMBLE: Strong pull to target

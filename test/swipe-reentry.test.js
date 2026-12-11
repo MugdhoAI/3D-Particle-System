@@ -113,7 +113,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get scatterTargets() { return scatterTargets; }, get gestureText() { return uiGesture.innerText; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -184,17 +184,93 @@ test('losing the hand resets the gesture and depth target', () => {
     assert.equal(hookObj.targetZ, 0);
 });
 
-test('shattered particles stay within the bounding radius', () => {
-    hookObj.gesture = 'OPEN';
-    for (let n = 0; n < 300; n++) hookObj.animate(); // 300 frames of shattering
-    const pos = hookObj.positions;
-    let maxR = 0;
+test('the shatter scatters across the screen and stays in frame', () => {
+    const page = loadPage(1);
+    page.gesture = 'OPEN';
+    StubClock.delta = 1 / 60;
+    for (let n = 0; n < 300; n++) page.animate(); // five seconds of shattering
+    const pos = page.positions;
+    let maxR = 0, totalR = 0, maxX = 0, maxY = 0;
     for (let i = 0; i < pos.length; i += 3) {
-        const r = Math.sqrt(pos[i] * pos[i] + pos[i + 1] * pos[i + 1] + pos[i + 2] * pos[i + 2]);
+        const r = Math.hypot(pos[i], pos[i + 1], pos[i + 2]);
         if (r > maxR) maxR = r;
+        totalR += r;
+        if (Math.abs(pos[i]) > maxX) maxX = Math.abs(pos[i]);
+        if (Math.abs(pos[i + 1]) > maxY) maxY = Math.abs(pos[i + 1]);
     }
-    // Positions live in a Float32Array, so allow float32 rounding past 120.
-    assert.ok(maxR <= 120 + 1e-4, `expected max radius <= 120, got ${maxR}`);
+    const meanR = totalR / (pos.length / 3);
+    assert.ok(maxR <= 66, `expected the scatter to stay in frame, max radius ${maxR}`);
+    assert.ok(meanR > 24, `expected a real scatter, not a core, mean radius ${meanR}`);
+    assert.ok(maxX > 40 && maxY > 24,
+        `expected the dust to fill the screen, reached x ${maxX} y ${maxY}`);
+});
+
+test('scatter targets sit in the screen volume and reshuffle each shatter', () => {
+    const page = loadPage(1);
+    page.gesture = 'OPEN';
+    StubClock.delta = 1 / 60;
+    page.animate();
+    const first = Float32Array.from(page.scatterTargets);
+    let maxR = 0, totalR = 0;
+    for (let i = 0; i < first.length; i += 3) {
+        const r = Math.hypot(first[i], first[i + 1], first[i + 2]);
+        if (r > maxR) maxR = r;
+        totalR += r;
+    }
+    assert.ok(maxR <= 62 + 1e-4, `scatter target past the bound: ${maxR}`);
+    assert.ok(totalR / (first.length / 3) > 26,
+        `scatter targets huddle near the core, mean radius ${totalR / (first.length / 3)}`);
+    page.gesture = 'FIST';
+    page.animate();
+    page.gesture = 'OPEN';
+    page.animate();
+    let changed = 0;
+    for (let i = 0; i < first.length; i++) {
+        if (Math.abs(first[i] - page.scatterTargets[i]) > 0.01) changed++;
+    }
+    assert.ok(changed > first.length * 0.9,
+        `expected a fresh scatter, only ${changed} of ${first.length} values changed`);
+});
+
+test('an open hand with one bent finger still reads as OPEN', () => {
+    const page = loadPage(1);
+    const results = handResults(0.5);
+    results.multiHandLandmarks[0][20] = { x: 0.51, y: 0.5, z: 0 }; // pinky folded
+    page.onResults(results);
+    assert.equal(page.gesture, 'OPEN');
+});
+
+test('a held open hand survives brief misreads, then lets go', () => {
+    const page = loadPage(1);
+    page.onResults(handResults(0.5));
+    assert.equal(page.gesture, 'OPEN');
+    for (let n = 0; n < 9; n++) page.onResults(swipeResults(0.5));
+    assert.equal(page.gesture, 'OPEN', 'brief misreads must not implode the scatter');
+    page.onResults(swipeResults(0.5));
+    assert.equal(page.gesture, 'SWIPE', 'a sustained weak pose ends the hold');
+});
+
+test('a held fist survives brief misreads and strong gestures switch at once', () => {
+    const page = loadPage(1);
+    page.onResults(fistResults(0.5));
+    assert.equal(page.gesture, 'FIST');
+    for (let n = 0; n < 9; n++) page.onResults(swipeResults(0.5));
+    assert.equal(page.gesture, 'FIST');
+    page.onResults(handResults(0.5)); // deliberate open hand: no hold delay
+    assert.equal(page.gesture, 'OPEN');
+    page.onResults(fistResults(0.5)); // deliberate fist reassembles at once
+    assert.equal(page.gesture, 'FIST');
+});
+
+test('the depth fog keeps scattered dust bright', () => {
+    const fog = html.match(/float fog = ([0-9.]+) \+ ([0-9.]+) \* exp\(-([0-9.]+) \* vDepth \* vDepth\);/);
+    assert.ok(fog, 'fog formula with a brightness floor not found');
+    const [, floor, scale, coeff] = fog.map(Number);
+    const brightness = (depth) => floor + scale * Math.exp(-coeff * depth * depth);
+    assert.ok(brightness(84) > 0.75,
+        `far scattered dust would go dark: ${brightness(84)} at depth 84`);
+    assert.ok(brightness(65) < brightness(35),
+        'the far side of the globe should still sit back a little');
 });
 
 test('pixel ratio is capped at 2 on high-DPI screens', () => {
