@@ -73,10 +73,11 @@
 
     <script>
         // --- CONFIGURATION ---
-        const PARTICLE_COUNT = 90000;
-        const CORE_COUNT = 42000; // Globe shell particles; the other 48,000 are fine nano dust in the ring
+        const PARTICLE_COUNT = 107000;
+        const CORE_COUNT = 42000; // Globe shell particles; the other 65,000 are fine nano dust in the ring
         const GLOBE_RADIUS = 15;
-        const RING_RADIUS = GLOBE_RADIUS * 1.4; // Ring center line, hugging the globe
+        const RING_INNER = GLOBE_RADIUS * 1.25; // Ring band inner edge
+        const RING_OUTER = GLOBE_RADIUS * 1.95; // Ring band outer edge, wide enough to balance the core
         const RING_TILT = 0.32; // Radians the ring plane tips toward the viewer
         const RING_SLOPE = 0.14; // Radians the ring's long axis rises to the right
         const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -96,7 +97,7 @@
 
         const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 90,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 107,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
         document.body.appendChild(renderer.domElement);
 
         // --- PARTICLE GEOMETRY ---
@@ -109,7 +110,7 @@
         const colorObj = new THREE.Color();
 
         // The assembled base form matches the repo hero: a dotted globe
-        // with a thin tilted ring. Core particles sit on the sphere
+        // with a wide tilted ring. Core particles sit on the sphere
         // surface in a Fibonacci lattice, so the spacing is even and the
         // silhouette stays a clean circle instead of a fuzzy volume.
         const cosTilt = Math.cos(RING_TILT), sinTilt = Math.sin(RING_TILT);
@@ -127,13 +128,15 @@
                 y = shellY * r;
                 z = Math.sin(theta) * shellR * r;
             } else {
-                // Thin ring band. The radial offset averages three random
-                // values, so density peaks on the center line and fades
-                // toward both edges instead of ending in a hard rim.
+                // Wide ring band, Saturn style. Averaging three random
+                // values and raising to a power peaks the density in the
+                // inner third of the band and fades it toward both edges
+                // instead of ending in a hard rim, so the ring carries
+                // visual weight balanced against the dense core.
                 const ringIndex = i - CORE_COUNT;
                 const theta = GOLDEN_ANGLE * ringIndex;
-                const spread = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-                const r = RING_RADIUS + spread * 1.8;
+                const band = Math.pow((Math.random() + Math.random() + Math.random()) / 3, 1.5);
+                const r = RING_INNER + band * (RING_OUTER - RING_INNER);
                 const flatX = Math.cos(theta) * r;
                 const flatY = (Math.random() + Math.random() - 1) * 0.3;
                 const flatZ = Math.sin(theta) * r;
@@ -167,7 +170,11 @@
                 : roll < 0.62 ? COLORS[1]
                 : COLORS[2];
             colorObj.setHex(hex);
-            const brightness = 0.55 + Math.random() * 0.75;
+            // Ring grains run a notch brighter than core grains, so the
+            // wider band holds its own next to the bright globe shell.
+            const brightness = i < CORE_COUNT
+                ? 0.55 + Math.random() * 0.75
+                : 0.70 + Math.random() * 0.80;
             colors[i*3] = colorObj.r * brightness;
             colors[i*3+1] = colorObj.g * brightness;
             colors[i*3+2] = colorObj.b * brightness;
@@ -179,7 +186,7 @@
             const grain = Math.random();
             sizes[i] = i < CORE_COUNT
                 ? 0.16 + grain * grain * 0.30
-                : 0.07 + grain * grain * 0.16;
+                : 0.09 + grain * grain * 0.19;
         }
 
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));

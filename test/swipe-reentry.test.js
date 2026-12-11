@@ -556,7 +556,7 @@ test('the heart pose morphs the particles onto the heart shape', () => {
         `expected the morph to nearly complete, distance ${before} to ${after}`);
 });
 
-test('the base form targets are a globe shell with a thin tilted ring', () => {
+test('the base form targets are a globe shell with a wide tilted ring', () => {
     const page = loadPage(1);
     const targets = page.targets;
     let shell = 0, ring = 0;
@@ -572,7 +572,7 @@ test('the base form targets are a globe shell with a thin tilted ring', () => {
             shell++;
         } else {
             ring++;
-            assert.ok(r > 18.5 && r < 23.5, `ring radius out of band: ${r}`);
+            assert.ok(r > 18.6 && r < 29.4, `ring radius out of band: ${r}`);
             const planeOffset = Math.abs(x * nx + y * ny + z * nz);
             assert.ok(planeOffset <= 0.36, `ring particle off its plane: ${planeOffset}`);
             if (y < ringMinY) ringMinY = y;
@@ -581,11 +581,32 @@ test('the base form targets are a globe shell with a thin tilted ring', () => {
         }
     }
     assert.equal(shell, 42000, 'expected the core on the globe shell');
-    assert.equal(ring, 48000, 'expected the rest in the nano ring');
+    assert.equal(ring, 65000, 'expected the rest in the nano ring');
     // Tilted, not flat: the ring reaches well above and below the center
     // line while staying inside its outer radius sideways.
     assert.ok(ringMaxY > 6 && ringMinY < -6, `ring looks flat: y ${ringMinY} to ${ringMaxY}`);
-    assert.ok(ringMaxX > 20 && ringMaxX < 23.5, `ring width out of range: ${ringMaxX}`);
+    assert.ok(ringMaxX > 27 && ringMaxX < 29.4, `ring width out of range: ${ringMaxX}`);
+});
+
+test('ring density peaks in the inner third of the wide band', () => {
+    const page = loadPage(1);
+    const targets = page.targets;
+    // Band runs 18.75 to 29.25; count ten slices across it.
+    const slices = new Array(10).fill(0);
+    let radiusTotal = 0;
+    for (let i = 42000; i < 107000; i++) {
+        const r = Math.hypot(targets[i * 3], targets[i * 3 + 1], targets[i * 3 + 2]);
+        radiusTotal += r;
+        slices[Math.min(9, Math.floor((r - 18.75) / 1.05))]++;
+    }
+    const peak = slices.indexOf(Math.max(...slices));
+    assert.ok(peak >= 2 && peak <= 4,
+        `expected the density peak near the inner third, slices ${slices}`);
+    assert.ok(slices[9] < slices[peak] * 0.25,
+        `expected density faded at the outer edge, slices ${slices}`);
+    const meanRadius = radiusTotal / 65000;
+    assert.ok(meanRadius > 21 && meanRadius < 24,
+        `expected the mean ring radius in the inner half, got ${meanRadius}`);
 });
 
 test('particles start assembled near their targets, not scattered', () => {
@@ -693,7 +714,7 @@ test('a fist beside a gun hand does not assemble', () => {
 test('ring particles are finer nano dust than the core grains', () => {
     const page = loadPage(1);
     const sizes = page.sizes;
-    assert.equal(sizes.length, 90000, 'expected 90,000 particles in total');
+    assert.equal(sizes.length, 107000, 'expected 107,000 particles in total');
     let coreTotal = 0, ringTotal = 0, ringMax = 0;
     for (let i = 0; i < sizes.length; i++) {
         if (i < 42000) {
@@ -704,8 +725,8 @@ test('ring particles are finer nano dust than the core grains', () => {
         }
     }
     const coreMean = coreTotal / 42000;
-    const ringMean = ringTotal / 48000;
-    assert.ok(ringMax <= 0.24, `ring grain too coarse for nano dust: ${ringMax}`);
+    const ringMean = ringTotal / 65000;
+    assert.ok(ringMax <= 0.29, `ring grain too coarse for nano dust: ${ringMax}`);
     assert.ok(ringMean < coreMean * 0.75,
         `expected the ring finer than the core, ring mean ${ringMean} core mean ${coreMean}`);
 });
