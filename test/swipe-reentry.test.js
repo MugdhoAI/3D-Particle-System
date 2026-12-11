@@ -101,6 +101,8 @@ function loadPage(devicePixelRatio) {
             BufferAttribute: StubBufferAttribute,
             Color: StubColor,
             PointsMaterial: class {},
+            ShaderMaterial: class { constructor(params) { Object.assign(this, params); } },
+            AdditiveBlending: 2,
             Points: StubPoints,
             Vector3: StubVector3,
             Clock: StubClock,
@@ -111,7 +113,7 @@ function loadPage(devicePixelRatio) {
     vm.createContext(sandbox);
 
     // Expose the page's own onResults and rotation state to the test.
-    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
+    const hook = '\n;globalThis.__hook = { onResults, animate, analyzeGesture, dispatch(type, event) { for (const fn of (window.__listeners[type] || [])) fn(event); }, get velocity() { return rotationVelocity; }, set velocity(v) { rotationVelocity = v; }, get gesture() { return CURRENT_GESTURE; }, set gesture(g) { CURRENT_GESTURE = g; }, get targetZ() { return targetZ; }, get positions() { return geometry.attributes.position.array; }, get targets() { return geometry.attributes.target.array; }, get pixelRatio() { return renderer.pixelRatio; }, get attributeNames() { return Object.keys(geometry.attributes); }, get heartTargets() { return geometry.attributes.heartTarget.array; }, get sizes() { return geometry.attributes.size.array; }, get statusText() { return uiStatus.innerText; }, get cameraStarted() { return Camera.started; }, get trackerWired() { return typeof Hands.handler === "function"; } };';
     vm.runInContext(match[1] + hook, sandbox);
     const hookObj = sandbox.__hook;
     assert.ok(hookObj && typeof hookObj.onResults === 'function', 'onResults hook missing');
@@ -289,10 +291,19 @@ test('a particle at the exact center still shatters outward', () => {
     assert.ok(moved > 0, `expected the center particle to move, stayed at ${moved}`);
 });
 
-test('the geometry carries no unused size attribute', () => {
+test('the geometry carries a varied per-particle size attribute', () => {
     const page = loadPage(1);
-    assert.ok(!page.attributeNames.includes('size'),
-        `expected no size attribute, got ${page.attributeNames.join(', ')}`);
+    assert.ok(page.attributeNames.includes('size'),
+        `expected a size attribute, got ${page.attributeNames.join(', ')}`);
+    const sizes = page.sizes;
+    assert.equal(sizes.length, page.positions.length / 3);
+    let min = Infinity, max = -Infinity;
+    for (const size of sizes) {
+        assert.ok(size >= 0.13 && size <= 0.46, `size out of range: ${size}`);
+        if (size < min) min = size;
+        if (size > max) max = size;
+    }
+    assert.ok(max - min > 0.2, `expected varied sizes, got ${min} to ${max}`);
 });
 
 test('dragging with the mouse rotates the view', () => {

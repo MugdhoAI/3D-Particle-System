@@ -94,33 +94,12 @@
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // Cap at 2: higher ratios cost fill rate on a 60,000 particle scene with no visible gain. Fall back to 1 where devicePixelRatio is missing, so the ratio never becomes NaN.
         document.body.appendChild(renderer.domElement);
 
-        // --- TEXTURE GENERATION (Dust Look) ---
-        function createDustTexture() {
-            const size = 64;
-            const canvas = document.createElement('canvas');
-            canvas.width = size;
-            canvas.height = size;
-            const context = canvas.getContext('2d');
-
-            // Soft radial gradient for bokeh effect
-            const gradient = context.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
-            gradient.addColorStop(0, 'rgba(255, 255, 255, 1.0)'); // Bright center
-            gradient.addColorStop(0.2, 'rgba(255, 240, 200, 0.8)'); // Soft yellow core
-            gradient.addColorStop(0.5, 'rgba(212, 175, 55, 0.3)'); // Gold misty edge
-            gradient.addColorStop(1.0, 'rgba(0, 0, 0, 0)'); // Transparent
-
-            context.fillStyle = gradient;
-            context.fillRect(0, 0, size, size);
-
-            const texture = new THREE.CanvasTexture(canvas);
-            return texture;
-        }
-
         // --- PARTICLE GEOMETRY ---
         const geometry = new THREE.BufferGeometry();
         const positions = new Float32Array(PARTICLE_COUNT * 3);
         const targets = new Float32Array(PARTICLE_COUNT * 3); // Assembled state
         const colors = new Float32Array(PARTICLE_COUNT * 3);
+        const sizes = new Float32Array(PARTICLE_COUNT);
 
         const colorObj = new THREE.Color();
 
@@ -174,17 +153,32 @@
             positions[i*3+1] = y * 1.35;
             positions[i*3+2] = z * 1.35;
 
-            // Colors
-            const hex = COLORS[Math.floor(Math.random() * COLORS.length)];
+            // Colors: the gold palette with a rare amber accent, each
+            // particle at its own brightness so the globe sparkles
+            // instead of reading as one flat tone.
+            const roll = Math.random();
+            const hex = roll < 0.04 ? 0xFFAA00
+                : roll < 0.24 ? COLORS[0]
+                : roll < 0.62 ? COLORS[1]
+                : COLORS[2];
             colorObj.setHex(hex);
-            colors[i*3] = colorObj.r;
-            colors[i*3+1] = colorObj.g;
-            colors[i*3+2] = colorObj.b;
+            const brightness = 0.55 + Math.random() * 0.75;
+            colors[i*3] = colorObj.r * brightness;
+            colors[i*3+1] = colorObj.g * brightness;
+            colors[i*3+2] = colorObj.b * brightness;
+
+            // Sizes: mostly fine dust, a few larger grains. The squared
+            // random keeps big points rare, like the hero dots.
+            const grain = Math.random();
+            sizes[i] = i < CORE_COUNT
+                ? 0.16 + grain * grain * 0.30
+                : 0.13 + grain * grain * 0.26;
         }
 
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setAttribute('target', new THREE.BufferAttribute(targets, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
         // --- HEART SHAPE ---
         // A second set of targets in the shape of a heart, built from the
@@ -202,15 +196,43 @@
         }
         geometry.setAttribute('heartTarget', new THREE.BufferAttribute(heartTargets, 3));
 
-        const material = new THREE.PointsMaterial({
-            size: 0.5,
+        // PointsMaterial gives every particle one size, so the varied
+        // grains need a small shader: per particle size with distance
+        // attenuation, a soft round falloff, and depth dimming so the
+        // far side of the globe sits back like it does in the hero.
+        const material = new THREE.ShaderMaterial({
+            uniforms: {
+                uScale: { value: renderer.domElement.height * 0.5 },
+                uOpacity: { value: 0.85 }
+            },
+            vertexShader: `
+                attribute float size;
+                varying vec3 vColor;
+                varying float vDepth;
+                uniform float uScale;
+                void main() {
+                    vColor = color;
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    vDepth = -mvPosition.z;
+                    gl_PointSize = size * uScale / vDepth;
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vDepth;
+                uniform float uOpacity;
+                void main() {
+                    float d = length(gl_PointCoord - vec2(0.5));
+                    float alpha = smoothstep(0.5, 0.05, d) * uOpacity;
+                    float fog = exp(-0.000196 * vDepth * vDepth);
+                    gl_FragColor = vec4(vColor * fog, alpha);
+                }
+            `,
             vertexColors: true,
-            map: createDustTexture(),
             blending: THREE.AdditiveBlending,
             depthWrite: false,
-            transparent: true,
-            opacity: 0.6,
-            sizeAttenuation: true
+            transparent: true
         });
 
         const particleSystem = new THREE.Points(geometry, material);
@@ -586,6 +608,7 @@
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
+            material.uniforms.uScale.value = renderer.domElement.height * 0.5;
         });
 
         animate();
