@@ -73,6 +73,12 @@
     <script>
         // --- CONFIGURATION ---
         const PARTICLE_COUNT = 60000;
+        const CORE_COUNT = 42000; // Globe shell particles; the rest form the ring
+        const GLOBE_RADIUS = 15;
+        const RING_RADIUS = GLOBE_RADIUS * 1.4; // Ring center line, hugging the globe
+        const RING_TILT = 0.32; // Radians the ring plane tips toward the viewer
+        const RING_SLOPE = 0.14; // Radians the ring's long axis rises to the right
+        const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
         const MAX_SCATTER_RADIUS = 120; // Shattered particles stay within this radius
         const COLORS = [0xC2B280, 0xD4AF37, 0xEEDC82]; // Ochre, Gold, Sandy
         
@@ -118,25 +124,42 @@
 
         const colorObj = new THREE.Color();
 
+        // The assembled base form matches the repo hero: a dotted globe
+        // with a thin tilted ring. Core particles sit on the sphere
+        // surface in a Fibonacci lattice, so the spacing is even and the
+        // silhouette stays a clean circle instead of a fuzzy volume.
+        const cosTilt = Math.cos(RING_TILT), sinTilt = Math.sin(RING_TILT);
+        const cosSlope = Math.cos(RING_SLOPE), sinSlope = Math.sin(RING_SLOPE);
+
         for (let i = 0; i < PARTICLE_COUNT; i++) {
             let x, y, z;
 
-            // 60% Sphere Core, 40% Saturn Ring
-            if (i < PARTICLE_COUNT * 0.6) {
-                // Sphere
-                const r = 15 * Math.cbrt(Math.random());
-                const theta = Math.random() * 2 * Math.PI;
-                const phi = Math.acos(2 * Math.random() - 1);
-                x = r * Math.sin(phi) * Math.cos(theta);
-                y = r * Math.sin(phi) * Math.sin(theta);
-                z = r * Math.cos(phi);
+            if (i < CORE_COUNT) {
+                const shellY = 1 - (i / (CORE_COUNT - 1)) * 2; // 1 down to -1
+                const shellR = Math.sqrt(Math.max(0, 1 - shellY * shellY));
+                const theta = GOLDEN_ANGLE * i;
+                const r = GLOBE_RADIUS * (1 + (Math.random() - 0.5) * 0.012);
+                x = Math.cos(theta) * shellR * r;
+                y = shellY * r;
+                z = Math.sin(theta) * shellR * r;
             } else {
-                // Disk / Ring
-                const r = 20 + Math.random() * 25; // 20 to 45 radius
-                const theta = Math.random() * 2 * Math.PI;
-                x = r * Math.cos(theta);
-                y = (Math.random() - 0.5) * 1.0; // Very flat Y
-                z = r * Math.sin(theta);
+                // Thin ring band. The radial offset averages three random
+                // values, so density peaks on the center line and fades
+                // toward both edges instead of ending in a hard rim.
+                const ringIndex = i - CORE_COUNT;
+                const theta = GOLDEN_ANGLE * ringIndex;
+                const spread = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+                const r = RING_RADIUS + spread * 2.2;
+                const flatX = Math.cos(theta) * r;
+                const flatY = (Math.random() + Math.random() - 1) * 0.35;
+                const flatZ = Math.sin(theta) * r;
+                // Tip the ring plane toward the viewer, then slope its
+                // long axis up to the right, like the hero banner.
+                const tiltedY = flatY * cosTilt - flatZ * sinTilt;
+                const tiltedZ = flatY * sinTilt + flatZ * cosTilt;
+                x = flatX * cosSlope - tiltedY * sinSlope;
+                y = flatX * sinSlope + tiltedY * cosSlope;
+                z = tiltedZ;
             }
 
             // Target (Assembled)
@@ -190,6 +213,12 @@
 
         const particleSystem = new THREE.Points(geometry, material);
         scene.add(particleSystem);
+
+        // Spin around the ring's own axis, the globe axis after the ring
+        // tilt and slope, so the ring stays in its banner pose while the
+        // globe turns inside it instead of tumbling end over end.
+        const SPIN_AXIS = new THREE.Vector3(-cosTilt * sinSlope, cosTilt * cosSlope, sinTilt);
+        let spinAngle = 0;
 
         // --- INTERACTION LOGIC ---
         let CURRENT_GESTURE = "NONE"; // NONE, FIST, OPEN, GUN, SWIPE, HEART
@@ -540,7 +569,8 @@
             // slow leftward swipe into a rightward spin.
             if (Math.abs(rotationVelocity) < 0.0005) rotationVelocity = rotationVelocity < 0 ? -0.0005 : 0.0005;
 
-            particleSystem.rotation.y += rotationVelocity;
+            spinAngle += rotationVelocity;
+            particleSystem.quaternion.setFromAxisAngle(SPIN_AXIS, spinAngle);
 
             // 3. Render
             renderer.render(scene, camera);

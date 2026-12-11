@@ -35,7 +35,14 @@ class StubBufferGeometry {
     setAttribute(name, attr) { this.attributes[name] = attr; }
 }
 class StubPoints {
-    constructor() { this.position = { z: 0 }; this.rotation = { y: 0 }; }
+    constructor() {
+        this.position = { z: 0 };
+        this.rotation = { y: 0 };
+        this.quaternion = { setFromAxisAngle() {} };
+    }
+}
+class StubVector3 {
+    constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
 }
 class StubRenderer {
     constructor() { this.domElement = {}; }
@@ -95,6 +102,7 @@ function loadPage(devicePixelRatio) {
             Color: StubColor,
             PointsMaterial: class {},
             Points: StubPoints,
+            Vector3: StubVector3,
             Clock: StubClock,
         },
         Hands: StubHands,
