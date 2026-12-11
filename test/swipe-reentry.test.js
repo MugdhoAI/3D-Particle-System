@@ -588,3 +588,92 @@ test('particles start assembled near their targets, not scattered', () => {
             `particle ${i / 3} starts at ${ratio} of its target radius`);
     }
 });
+
+function labeled(results, label) {
+    results.multiHandedness = [{ label }];
+    return results;
+}
+
+function combined(...parts) {
+    return {
+        multiHandLandmarks: parts.map((part) => part.multiHandLandmarks[0]),
+        multiHandedness: parts.map((part) => part.multiHandedness[0]),
+    };
+}
+
+test('left gun hand owns depth while the right open hand rotates', () => {
+    const page = loadPage(1);
+    page.onResults(combined(
+        labeled(gunResults(0.3), 'Left'),
+        labeled(handResults(0.6), 'Right')));
+    assert.equal(page.gesture, 'GUN');
+    assert.equal(page.gestureText, 'GUN + ROTATE');
+    page.velocity = 0;
+    page.onResults(combined(
+        labeled(gunResults(0.3), 'Left'),
+        labeled(handResults(0.8), 'Right'))); // right hand swipes, still open
+    assert.equal(page.gesture, 'GUN', 'the rotating open hand must not shatter');
+    assert.ok(Math.abs(page.velocity - (-0.2 * 0.05)) < 1e-9,
+        `expected rotation from the right hand, got velocity ${page.velocity}`);
+    assert.equal(page.targetZ, 20, 'depth still comes from the gun hand');
+});
+
+test('gun plus rotate works whichever order the tracker lists the hands', () => {
+    const page = loadPage(1);
+    page.onResults(combined(
+        labeled(handResults(0.8), 'Right'),
+        labeled(gunResults(0.3), 'Left')));
+    page.velocity = 0;
+    page.onResults(combined(
+        labeled(handResults(0.6), 'Right'),
+        labeled(gunResults(0.3), 'Left')));
+    assert.equal(page.gesture, 'GUN');
+    assert.ok(Math.abs(page.velocity - (0.2 * 0.05)) < 1e-9,
+        `expected rotation from the right hand, got velocity ${page.velocity}`);
+});
+
+test('the rotating hand re-entering beside a gun hand does not jump', () => {
+    const page = loadPage(1);
+    page.onResults(combined(
+        labeled(gunResults(0.3), 'Left'),
+        labeled(handResults(0.6), 'Right')));
+    page.onResults(labeled(gunResults(0.3), 'Left')); // right hand leaves
+    page.velocity = 0;
+    page.onResults(combined(
+        labeled(gunResults(0.3), 'Left'),
+        labeled(handResults(0.9), 'Right'))); // right hand returns elsewhere
+    assert.equal(page.gesture, 'GUN');
+    assert.ok(Math.abs(page.velocity) < 1e-9,
+        `expected no rotation jump on re-entry, got velocity ${page.velocity}`);
+});
+
+test('two open hands still shatter', () => {
+    const page = loadPage(1);
+    page.onResults(combined(
+        labeled(handResults(0.2), 'Left'),
+        labeled(handResults(0.7), 'Right')));
+    assert.equal(page.gesture, 'OPEN');
+});
+
+test('a fist hand sets the state while the other hand swipes', () => {
+    const page = loadPage(1);
+    page.onResults(combined(
+        labeled(fistResults(0.3), 'Left'),
+        labeled(swipeResults(0.6), 'Right')));
+    assert.equal(page.gesture, 'FIST');
+    page.velocity = 0;
+    page.onResults(combined(
+        labeled(fistResults(0.3), 'Left'),
+        labeled(swipeResults(0.8), 'Right')));
+    assert.equal(page.gesture, 'FIST');
+    assert.ok(Math.abs(page.velocity - (-0.2 * 0.05)) < 1e-9,
+        `expected rotation from the swipe hand, got velocity ${page.velocity}`);
+});
+
+test('a fist beside a gun hand does not assemble', () => {
+    const page = loadPage(1);
+    page.onResults(combined(
+        labeled(gunResults(0.3), 'Left'),
+        labeled(fistResults(0.7), 'Right')));
+    assert.equal(page.gesture, 'GUN');
+});

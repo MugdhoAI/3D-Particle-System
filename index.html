@@ -297,8 +297,12 @@
         const ROTATION_FRICTION = 0.95; // Fraction of swipe velocity kept per 1/60s frame
         const SWIPE_MIN_DELTA = 0.01; // Ignore smaller wrist moves
         const SWIPE_SENSITIVITY = 0.05; // Rotation gained per unit of swipe
-        let lastHandX = 0.5;
-        let handWasPresent = false; // Tracks whether the previous frame had a hand
+        // Swipe tracking per hand identity. MediaPipe handedness labels
+        // are mirrored in selfie view, but the label only needs to be a
+        // stable identity here, not an anatomical left or right, so a
+        // hand keeps its own last position whichever order the tracker
+        // lists the hands in.
+        const lastHandXById = {};
         
         // Depth Control Variables
         let targetZ = 0;
@@ -427,68 +431,22 @@
             uiStatus.innerText = "Tracking Active";
             uiStatus.style.color = "#00ff00";
 
-            // The two-hand heart pose outranks the one-hand gestures:
+            const landmarksList = results.multiHandLandmarks || [];
+
+            // The two-hand heart pose outranks every other gesture:
             // both hands are busy forming the heart, so neither hand's
             // own pose should assemble, shatter, or spin the view.
-            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 1 && analyzeHeartPose(results.multiHandLandmarks)) {
+            if (landmarksList.length > 1 && analyzeHeartPose(landmarksList)) {
                 CURRENT_GESTURE = "HEART";
                 weakGestureFrames = 0;
                 uiGesture.innerText = "HEART";
-                handWasPresent = false; // A two-hand pose is not a swipe
+                for (const id in lastHandXById) lastHandXById[id].present = false;
                 targetZ = 0;
                 return;
             }
 
-            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-                const landmarks = results.multiHandLandmarks[0];
-                const gesture = analyzeGesture(landmarks);
-                updateGesture(gesture);
-                uiGesture.innerText = CURRENT_GESTURE;
-
-                // --- X-AXIS SWIPE LOGIC ---
-                const currentX = landmarks[0].x;
-                // Only measure a swipe against the previous frame when the hand
-                // was actually present in it. Otherwise the hand may have left
-                // and re-entered somewhere else, and the gap to the stale
-                // lastHandX would be misread as one huge swipe.
-                if (handWasPresent) {
-                    const deltaX = currentX - lastHandX;
-                    // Add momentum if moving significantly
-                    if (Math.abs(deltaX) > SWIPE_MIN_DELTA) {
-                        rotationVelocity -= deltaX * SWIPE_SENSITIVITY; // Reverse direction for natural mirror feel
-                    }
-                }
-                lastHandX = currentX;
-                handWasPresent = true;
-
-                // --- Z-AXIS DEPTH CONTROL (GUN) ---
-                if (gesture === "GUN") {
-                    // Calculate area. Approx range is 0.02 (far) to 0.15 (close)
-                    const area = getHandBoundingBoxArea(landmarks);
-                    
-                    // Logic:
-                    // Hand large (close to camera) -> push the object away
-                    //   from the camera, targetZ -50.
-                    // Hand small (far from camera) -> pull the object closer
-                    //   to the camera, targetZ 20.
-
-                    // Normalize area roughly between 0.03 and 0.12
-                    let norm = (area - 0.03) / (0.12 - 0.03);
-                    if(norm < 0) norm = 0; if(norm > 1) norm = 1;
-
-                    // If hand is CLOSE (norm 1), push object AWAY (negative Z)
-                    // Range: close hand -50 to far hand 20.
-                    const targetZPos = 20 - (norm * 70);
-                    
-                    // Smoothly interpolate current Z to target Z
-                    targetZ = targetZPos;
-                } else {
-                    // Reset Z when not in Gun mode
-                    targetZ = 0;
-                }
-
-            } else {
-                handWasPresent = false;
+            if (landmarksList.length === 0) {
+                for (const id in lastHandXById) lastHandXById[id].present = false;
                 // No hand: drop the depth target at once, and let a
                 // held OPEN or FIST expire through the same weak frame
                 // count as a misread pose instead of snapping off.
@@ -497,7 +455,81 @@
                 uiGesture.innerText = CURRENT_GESTURE === "NONE" ? "WAITING..." : CURRENT_GESTURE;
                 uiStatus.innerText = "No Hand Detected";
                 uiStatus.style.color = "#ffaa00";
+                return;
             }
+
+            const handedness = results.multiHandedness || [];
+            const handsSeen = landmarksList.map((landmarks, i) => ({
+                id: (handedness[i] && handedness[i].label) || ("hand" + i),
+                landmarks,
+                gesture: analyzeGesture(landmarks),
+                wristX: landmarks[0].x,
+                deltaX: 0
+            }));
+
+            // Measure each hand's swipe against its own previous frame.
+            // A hand that left and re-entered somewhere else has no
+            // delta, so the gap is never read as one huge swipe.
+            for (const hand of handsSeen) {
+                const prev = lastHandXById[hand.id];
+                if (prev && prev.present) hand.deltaX = hand.wristX - prev.x;
+                lastHandXById[hand.id] = { x: hand.wristX, present: true };
+            }
+            for (const id in lastHandXById) {
+                if (!handsSeen.some((hand) => hand.id === id)) {
+                    lastHandXById[id].present = false;
+                }
+            }
+
+            // Hand roles. A gun (L) hand owns depth control, and while
+            // it is up the other hand owns rotation: its shape must
+            // never shatter or assemble, which is what used to happen
+            // when the tracker listed the rotating hand first. Without
+            // a gun hand, a fist or open hand sets the state and the
+            // other hand can still swipe.
+            const gunHand = handsSeen.find((hand) => hand.gesture === "GUN");
+            let rawGesture;
+            let rotateHand = null;
+            let gunRotate = false;
+
+            if (gunHand) {
+                rawGesture = "GUN";
+                const other = handsSeen.find((hand) => hand !== gunHand);
+                rotateHand = other || gunHand;
+                gunRotate = Boolean(other);
+
+                // Depth from the gun hand's size: a large bounding box
+                // reads as close to the camera and pushes the dust
+                // away, a small one pulls it closer.
+                const area = getHandBoundingBoxArea(gunHand.landmarks);
+                let norm = (area - 0.03) / (0.12 - 0.03);
+                if (norm < 0) norm = 0;
+                if (norm > 1) norm = 1;
+                targetZ = 20 - (norm * 70);
+            } else {
+                targetZ = 0;
+                const primary = handsSeen.find((hand) => hand.gesture === "FIST")
+                    || handsSeen.find((hand) => hand.gesture === "OPEN")
+                    || null;
+                rawGesture = primary ? primary.gesture : "SWIPE";
+                if (handsSeen.length > 1) {
+                    rotateHand = primary
+                        ? handsSeen.find((hand) => hand !== primary)
+                        : handsSeen.reduce((a, b) =>
+                            Math.abs(b.deltaX) > Math.abs(a.deltaX) ? b : a);
+                } else {
+                    rotateHand = handsSeen[0];
+                }
+            }
+
+            if (rotateHand && Math.abs(rotateHand.deltaX) > SWIPE_MIN_DELTA) {
+                rotationVelocity -= rotateHand.deltaX * SWIPE_SENSITIVITY;
+            }
+
+            updateGesture(rawGesture);
+            uiGesture.innerText = CURRENT_GESTURE === "GUN" && gunRotate
+                ? "GUN + ROTATE"
+                : CURRENT_GESTURE;
         }
 
         // --- MEDIAPIPE INIT ---
